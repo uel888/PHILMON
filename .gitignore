@@ -15,3 +15,4 @@ data/*.db-shm
 # Obsolete migration artifacts
 src/usgsClient.ts.removed
 *.bak
+.vercel

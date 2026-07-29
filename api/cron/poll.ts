@@ -1,8 +1,8 @@
 /**
  * Vercel Cron handler — runs every 3 minutes per vercel.json crons config.
  *
- * When no DB is configured, bails gracefully (returns 200 with mode=sample).
- * Otherwise: polls sources, dedupes, dispatches to Telegram, persists cycle.
+ * Single default export handles both GET (Vercel Cron trigger) and POST.
+ * Bails gracefully in sample mode (no DB configured).
  *
  * Auth: requires `Authorization: Bearer <CRON_SECRET>`.
  */
@@ -57,7 +57,7 @@ function authorized(req: Request): boolean {
   return req.headers.get("authorization") === `Bearer ${expected}`;
 }
 
-export async function POST(req: Request): Promise<Response> {
+export default async function handler(req: Request): Promise<Response> {
   if (!authorized(req)) {
     return new Response(JSON.stringify({ error: "unauthorized" }), {
       status: 401,
@@ -100,9 +100,4 @@ export async function POST(req: Request): Promise<Response> {
       error: err instanceof Error ? err.message : String(err),
     }, { status: 500 });
   }
-}
-
-// Vercel Cron sends GET to the path. Accept GET too.
-export async function GET(req: Request): Promise<Response> {
-  return POST(req);
 }

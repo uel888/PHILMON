@@ -34,7 +34,7 @@ function buildSampleStats() {
   };
 }
 
-export default async function GET(): Promise<Response> {
+export default async function handler(_req: Request): Promise<Response> {
   if (!hasDatabase()) return json(buildSampleStats());
   const store = getStore();
   return json(await store.stats());

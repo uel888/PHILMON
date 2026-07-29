@@ -7,7 +7,7 @@ import { SAMPLE_LAST_CYCLE } from "../src/sample/index.js";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export default async function GET(): Promise<Response> {
+export default async function handler(_req: Request): Promise<Response> {
   if (!hasDatabase()) return json({ lastCycle: SAMPLE_LAST_CYCLE });
   const store = getStore();
   await store.ready();

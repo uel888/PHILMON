@@ -4,7 +4,7 @@ import { hasDatabase } from "./_lib/sample-fallback.js";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export default async function GET(): Promise<Response> {
+export default async function handler(_req: Request): Promise<Response> {
   return json({
     status: "ok",
     uptimeMs: Math.round(process.uptime() * 1000),

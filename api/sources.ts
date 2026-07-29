@@ -3,7 +3,7 @@ import { json } from "./_lib/respond.js";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export default async function GET(): Promise<Response> {
+export default async function handler(_req: Request): Promise<Response> {
   return json({
     sources: [
       { id: "usgs",      displayName: "USGS Earthquakes",         description: "USGS GeoJSON feed (M4.5+/wk, post-filtered to M≥5.0)" },

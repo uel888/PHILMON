@@ -1,5 +1,5 @@
-import { getStore } from "./_lib/store.js";
 import { json } from "./_lib/respond.js";
+import { getStore } from "./_lib/store.js";
 import { hasDatabase } from "./_lib/sample-fallback.js";
 import { SAMPLE_EVENTS } from "../src/sample/index.js";
 import {
@@ -31,7 +31,7 @@ function clamp(raw: string | null, fallback: number): number {
   return Math.min(500, n);
 }
 
-export default async function GET(req: Request): Promise<Response> {
+export default async function handler(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const limit = clamp(url.searchParams.get("limit"), 50);
   const filter: Filter = {};
