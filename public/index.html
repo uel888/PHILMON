@@ -8,7 +8,10 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="preconnect" href="https://unpkg.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -52,16 +55,29 @@
     </header>
 
     <main class="container">
+      <section class="ticker" aria-label="Live event ticker">
+        <div class="ticker-label"><span class="pulse"></span> LIVE</div>
+        <div class="ticker-track" id="tickerTrack">
+          <span class="ticker-empty">Awaiting first event…</span>
+        </div>
+      </section>
+
       <section class="hero" aria-label="Hero summary">
         <div class="hero-left">
           <p class="eyebrow">Asia · Philippines · Mindanao</p>
           <h2 class="hero-title">All eyes on <span class="hl">calamity</span>, all the time.</h2>
           <p class="hero-sub">
             PHILMON aggregates real-time earthquake, typhoon, volcano, fire, flood and tsunami
-            reports from <strong>USGS</strong>, <strong>PHIVOLCS</strong>, <strong>PAGASA</strong>, and
-            <strong>UN OCHA ReliefWeb</strong>. Mindanao is flagged first. Telegram alerts fan out to
-            your allowlisted channels the moment a qualifying event lands.
+            reports from <strong>USGS</strong>, <strong>PAGASA</strong>, and
+            <strong>UN GDACS</strong>. Mindanao is flagged first. Live map below — every
+            plotted marker is a real event from the past 7 days.
           </p>
+          <div class="hero-actions">
+            <button class="btn primary" id="btnRefresh" type="button">Refresh now</button>
+            <a class="btn ghost" href="/api/health" target="_blank" rel="noopener">/api/health</a>
+            <a class="btn ghost" href="/api/stats" target="_blank" rel="noopener">/api/stats</a>
+            <a class="btn ghost" href="/api/sources" target="_blank" rel="noopener">/api/sources</a>
+          </div>
         </div>
         <div class="hero-stats">
           <div class="hero-stat">
@@ -83,21 +99,39 @@
         </div>
       </section>
 
+      <section class="panel map-panel" aria-label="World map">
+        <div class="panel-head">
+          <h2>Live epicenter map</h2>
+          <p class="panel-sub">Leaflet + OpenStreetMap · markers are real events · click for details</p>
+        </div>
+        <div class="map-wrap">
+          <div id="map" class="map"></div>
+          <div class="map-legend">
+            <div class="legend-row"><span class="dot-cat"></span>Catastrophic</div>
+            <div class="legend-row"><span class="dot-crit"></span>Critical</div>
+            <div class="legend-row"><span class="dot-warn"></span>Warning</div>
+            <div class="legend-row"><span class="dot-adv"></span>Advisory</div>
+            <div class="legend-row"><span class="dot-inf"></span>Info</div>
+            <div class="legend-row"><span class="dot-mind"></span>Mindanao bbox</div>
+          </div>
+        </div>
+      </section>
+
       <section class="grid-by-type" aria-label="Events by type">
         <article class="card type-card" data-type="earthquake">
           <header><span class="emoji">🌍</span><h3>Earthquakes</h3></header>
           <p class="metric" id="t-earthquake">—</p>
-          <p class="hint">M≥5.0 · USGS + PHIVOLCS</p>
+          <p class="hint">M≥5.0 · USGS + GDACS</p>
         </article>
         <article class="card type-card" data-type="typhoon">
           <header><span class="emoji">🌀</span><h3>Typhoons</h3></header>
           <p class="metric" id="t-typhoon">—</p>
-          <p class="hint">Active PAGASA bulletins</p>
+          <p class="hint">PAGASA + GDACS</p>
         </article>
         <article class="card type-card" data-type="volcano">
           <header><span class="emoji">🌋</span><h3>Volcanoes</h3></header>
           <p class="metric" id="t-volcano">—</p>
-          <p class="hint">ReliefWeb reports</p>
+          <p class="hint">GDACS</p>
         </article>
         <article class="card type-card" data-type="fire">
           <header><span class="emoji">🔥</span><h3>Fires</h3></header>
@@ -163,9 +197,11 @@
     </main>
 
     <footer class="footer">
-      <span>PHILMON · USGS · PHIVOLCS · PAGASA · ReliefWeb · auto-refresh 15 s · <a href="/api/health" target="_blank" rel="noopener">/api/health</a></span>
+      <span>PHILMON · USGS · PAGASA · GDACS · auto-refresh 15 s · <a href="/api/health" target="_blank" rel="noopener">/api/health</a></span>
     </footer>
 
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>

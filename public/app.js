@@ -25,14 +25,20 @@ const els = {
   chipsRegion:      document.querySelectorAll("[data-filter-region]"),
   chipsType:        document.querySelectorAll("[data-filter-type]"),
   typeCards:        document.querySelectorAll(".type-card"),
+  btnRefresh:       document.getElementById("btnRefresh"),
+  tickerTrack:      document.getElementById("tickerTrack"),
 };
 
-let state = {
+const state = {
   filterRegion: "all",
   filterType: "all",
   sources: [],
   lastEvents: [],
   inflight: false,
+  map: null,
+  markersLayer: null,
+  mindanaoBox: null,
+  markerIndex: new Map(),
 };
 
 function escapeHtml(value) {
@@ -45,20 +51,6 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-function formatRelative(ms) {
-  if (ms === null || ms === undefined) return "never";
-  const delta = Date.now() - ms;
-  if (delta < 0) return new Date(ms).toISOString();
-  const sec = Math.round(delta / 1000);
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  const day = Math.round(hr / 24);
-  return `${day}d ago`;
-}
-
 function magClass(m, unit) {
   if (m === null || m === undefined) return "mag-pill muted";
   if (unit === "km/h") {
@@ -68,12 +60,21 @@ function magClass(m, unit) {
     if (m >= 62)  return "mag-pill lo";
     return "mag-pill info";
   }
-  // Magnitude (M)
   if (m >= 8) return "mag-pill cat";
   if (m >= 7) return "mag-pill hi";
   if (m >= 6) return "mag-pill mid";
   if (m >= 5.5) return "mag-pill lo";
   return "mag-pill info";
+}
+
+function severityToClass(sev) {
+  switch ((sev || "advisory").toLowerCase()) {
+    case "catastrophic": return "cat";
+    case "critical":     return "crit";
+    case "warning":      return "warn";
+    case "advisory":     return "adv";
+    default:             return "inf";
+  }
 }
 
 async function fetchJson(url, signal) {
@@ -108,7 +109,7 @@ function renderSources(sources) {
     els.sourcesGrid.innerHTML = '<p class="hint">No sources registered.</p>';
     return;
   }
-  const html = sources.map((s) => `
+  els.sourcesGrid.innerHTML = sources.map((s) => `
     <div class="source-card">
       <h4><span class="ok-dot"></span>${escapeHtml(s.displayName)}</h4>
       <p>${escapeHtml(s.description)}</p>
@@ -117,7 +118,24 @@ function renderSources(sources) {
       </div>
     </div>
   `).join("");
-  els.sourcesGrid.innerHTML = html;
+}
+
+function renderTicker(events) {
+  const top = (events || []).slice(0, 10);
+  if (top.length === 0) {
+    els.tickerTrack.innerHTML = '<span class="ticker-empty">Awaiting first event…</span>';
+    return;
+  }
+  els.tickerTrack.innerHTML = top.map((e) => {
+    const cls = severityToClass(e.severity);
+    const emoji = TYPE_EMOJI[e.type] || "⚠️";
+    const mindaaoCls = e.region === "mindanao" ? " mindanao" : "";
+    return `<span class="ticker-item${mindaaoCls}">
+      <span class="sev sev-${cls}"></span>
+      <span class="type">${emoji} ${escapeHtml(e.severity)}</span>
+      <span class="title">${escapeHtml(e.title.slice(0, 80))}</span>
+    </span>`;
+  }).join("");
 }
 
 function renderEvents(events) {
@@ -166,7 +184,8 @@ function renderCycle(payload) {
     els.errorsBox.hidden = true;
     return;
   }
-  els.cycleSub.textContent = `${new Date(c.finishedAt).toISOString()} · ${c.durationMs} ms`;
+  const dur = new Date(c.finishedAt).getTime() - new Date(c.startedAt).getTime();
+  els.cycleSub.textContent = `${new Date(c.finishedAt).toISOString()} · ${dur} ms`;
   const totals = c.totals || {};
   const cards = [
     { k: "Fetched",     v: totals.fetched ?? 0 },
@@ -194,6 +213,106 @@ function renderCycle(payload) {
   }
 }
 
+function applyMapFilters() {
+  if (!state.map) return;
+  const filtered = filterEvents(state.lastEvents);
+  const visibleIds = new Set(filtered.map((e) => e.id));
+  for (const [id, m] of state.markerIndex.entries()) {
+    if (visibleIds.has(id)) {
+      if (!state.map.hasLayer(m)) m.addTo(state.markersLayer);
+    } else {
+      state.markersLayer.removeLayer(m);
+    }
+  }
+  // Ticker is unaffected by region/type filter (it shows the global feed).
+}
+
+function filterEvents(events) {
+  let out = events || [];
+  if (state.filterRegion !== "all") {
+    out = out.filter((e) => e.region === state.filterRegion);
+  }
+  if (state.filterType !== "all") {
+    out = out.filter((e) => e.type === state.filterType);
+  }
+  return out;
+}
+
+function renderMap(events) {
+  if (!window.L || !state.map) return;
+  const L = window.L;
+  // Add new markers
+  for (const ev of events) {
+    if (typeof ev.latitude !== "number" || typeof ev.longitude !== "number") continue;
+    if (state.markerIndex.has(ev.id)) continue;
+    const sevCls = severityToClass(ev.severity);
+    const mindaao = ev.region === "mindanao" ? " mindanao" : "";
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="event-marker ${sevCls}${mindaao}" title="${escapeHtml(ev.severity)}"></div>`,
+      iconSize: [14, 14],
+      iconAnchor: [7, 7],
+    });
+    const marker = L.marker([ev.latitude, ev.longitude], { icon });
+    const popup = `
+      <div class="popup-title">${TYPE_EMOJI[ev.type] || "⚠️"} ${escapeHtml(ev.title)}</div>
+      <div class="popup-meta">
+        <div><b>Severity:</b> ${escapeHtml(ev.severity)}</div>
+        <div><b>Type:</b> ${escapeHtml(ev.type)} · <b>Region:</b> ${escapeHtml(ev.region)}</div>
+        ${ev.magnitude !== null ? `<div><b>Magnitude:</b> ${escapeHtml(ev.magnitudeUnit || "")}${ev.magnitude.toFixed(1)}</div>` : ""}
+        ${ev.url ? `<div><a href="${escapeHtml(ev.url)}" target="_blank" rel="noopener">Source ↗</a></div>` : ""}
+      </div>`;
+    marker.bindPopup(popup);
+    state.markerIndex.set(ev.id, marker);
+  }
+  // Remove markers that are no longer in the dataset
+  for (const [id, m] of state.markerIndex.entries()) {
+    if (!events.find((e) => e.id === id)) {
+      state.markersLayer.removeLayer(m);
+      state.markerIndex.delete(id);
+    }
+  }
+  applyMapFilters();
+}
+
+function initMap() {
+  if (!window.L) return;
+  const L = window.L;
+  const map = L.map("map", {
+    center: [12, 122],         // roughly the Philippines
+    zoom: 3,
+    minZoom: 2,
+    maxZoom: 10,
+    worldCopyJump: true,
+    preferCanvas: true,
+    zoomControl: true,
+    attributionControl: true,
+  });
+  L.tileLayer(
+    "https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png",
+    {
+      attribution: "© OpenStreetMap, © CARTO",
+      maxZoom: 19,
+      subdomains: "abcd",
+    },
+  ).addTo(map);
+
+  // Mindanao bbox highlight (5°–10°N, 121.5°–126.8°E)
+  state.mindanaoBox = L.rectangle(
+    [[5.0, 121.5], [10.0, 126.8]],
+    {
+      color: "#ff3b5c",
+      weight: 2,
+      dashArray: "6 4",
+      fillOpacity: 0.06,
+      interactive: false,
+    },
+  ).addTo(map);
+
+  state.markersLayer = L.layerGroup().addTo(map);
+  state.map = map;
+}
+
 async function refresh() {
   if (state.inflight) return;
   state.inflight = true;
@@ -215,12 +334,13 @@ async function refresh() {
     renderSources(sources.sources);
     state.lastEvents = events.events || [];
 
-    let filtered = state.lastEvents;
-    if (state.filterRegion !== "all") {
-      filtered = filtered.filter((e) => e.region === state.filterRegion);
-    }
+    const filtered = filterEvents(state.lastEvents);
     renderEvents(filtered.slice(0, 50));
     els.eventsSub.textContent = `showing ${Math.min(50, filtered.length)} of ${filtered.length} · auto-refresh 15 s · ${health.sourceCount} sources`;
+
+    // Ticker and map use the full feed (unfiltered), so the world stays alive.
+    renderTicker(state.lastEvents);
+    renderMap(state.lastEvents);
 
     renderCycle(lastCycle);
 
@@ -243,6 +363,7 @@ function bindChips() {
     c.addEventListener("click", () => {
       state.filterRegion = c.dataset.filterRegion;
       els.chipsRegion.forEach((b) => b.classList.toggle("active", b === c));
+      applyMapFilters();
       refresh();
     });
   });
@@ -262,10 +383,22 @@ function bindChips() {
       refresh();
     });
   });
+  if (els.btnRefresh) {
+    els.btnRefresh.addEventListener("click", () => refresh());
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   bindChips();
   refresh();
+  // Initialize map once Leaflet is loaded
+  if (window.L) {
+    initMap();
+    refresh(); // re-render once map is ready
+  } else {
+    const wait = setInterval(() => {
+      if (window.L) { clearInterval(wait); initMap(); refresh(); }
+    }, 100);
+  }
   setInterval(refresh, REFRESH_MS);
 });

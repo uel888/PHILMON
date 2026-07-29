@@ -83,18 +83,18 @@ describe("TelegramNotifier", () => {
   });
 
   it("rejects construction with empty allowlist", () => {
-    expect(() => new TelegramNotifier({ botToken: "t", allowlist: new Set(), fetchImpl: fetchMock as unknown as typeof fetch })).toThrow();
+    expect(() => new TelegramNotifier({ botToken: "t", allowlist: new Set(), useDirectIp: false, fetchImpl: fetchMock as unknown as typeof fetch })).toThrow();
   });
   it("rejects construction with empty bot token", () => {
-    expect(() => new TelegramNotifier({ botToken: "", allowlist: new Set(["1"]), fetchImpl: fetchMock as unknown as typeof fetch })).toThrow();
+    expect(() => new TelegramNotifier({ botToken: "", allowlist: new Set(["1"]), useDirectIp: false, fetchImpl: fetchMock as unknown as typeof fetch })).toThrow();
   });
   it("throws AllowlistRejectionError when target id is not in the allowlist", async () => {
-    const n = new TelegramNotifier({ botToken: "T", allowlist: new Set(["111"]), fetchImpl: fetchMock as unknown as typeof fetch });
+    const n = new TelegramNotifier({ botToken: "T", allowlist: new Set(["111"]), useDirectIp: false, fetchImpl: fetchMock as unknown as typeof fetch });
     await expect(n.sendAlert(makeEvent(), "999")).rejects.toBeInstanceOf(AllowlistRejectionError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
   it("calls Telegram with the expected payload when target id is allowlisted", async () => {
-    const n = new TelegramNotifier({ botToken: "T", allowlist: new Set(["111"]), apiBaseUrl: "https://x", fetchImpl: fetchMock as unknown as typeof fetch });
+    const n = new TelegramNotifier({ botToken: "T", allowlist: new Set(["111"]), apiBaseUrl: "https://x", useDirectIp: false, fetchImpl: fetchMock as unknown as typeof fetch });
     const result = await n.sendAlert(makeEvent(), "111");
     expect(result.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -105,7 +105,7 @@ describe("TelegramNotifier", () => {
     expect(body.text).toContain("MINDANAO");
   });
   it("broadcasts to every allowlisted id", async () => {
-    const n = new TelegramNotifier({ botToken: "T", allowlist: new Set(["111", "222", "333"]), fetchImpl: fetchMock as unknown as typeof fetch });
+    const n = new TelegramNotifier({ botToken: "T", allowlist: new Set(["111", "222", "333"]), useDirectIp: false, fetchImpl: fetchMock as unknown as typeof fetch });
     const results = await n.broadcast(makeEvent());
     expect(results).toHaveLength(3);
     expect(fetchMock).toHaveBeenCalledTimes(3);

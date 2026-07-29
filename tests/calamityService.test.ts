@@ -60,8 +60,10 @@ beforeEach(() => {
   );
   notifier = new TelegramNotifier({
     botToken: "T",
+    useDirectIp: false,
     allowlist: new Set(["111", "222"]),
-    fetchImpl: dispatchFetch as unknown as typeof fetch,
+    useDirectIp: false,
+    useDirectIp: false, fetchImpl: dispatchFetch as unknown as typeof fetch,
   });
 });
 
