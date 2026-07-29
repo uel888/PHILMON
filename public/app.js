@@ -344,10 +344,12 @@ async function refresh() {
 
     renderCycle(lastCycle);
 
+    state.mode = health.mode ?? "live";
     const hasErrors = (lastCycle?.lastCycle?.totals?.errors ?? 0) > 0;
     const stale = lastCycle?.lastCycle &&
       Date.now() - new Date(lastCycle.lastCycle.finishedAt).getTime() > 10 * 60 * 1000;
-    if (hasErrors) setStatus("warn", "errors in last cycle");
+    if (state.mode === "sample") setStatus("warn", "sample mode · configure TURSO_* for live data");
+    else if (hasErrors) setStatus("warn", "errors in last cycle");
     else if (stale) setStatus("warn", "stale · no recent cycle");
     else setStatus("ok", "live · refreshing");
   } catch (err) {

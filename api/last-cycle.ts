@@ -1,11 +1,14 @@
+import { json } from "./_lib/respond.js";
+import { hasDatabase } from "./_lib/sample-fallback.js";
 import { getStore } from "./_lib/store.js";
 import { loadLastCycle } from "./_lib/state.js";
-import { json } from "./_lib/respond.js";
+import { SAMPLE_LAST_CYCLE } from "../src/sample/index.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export default async function GET(): Promise<Response> {
+  if (!hasDatabase()) return json({ lastCycle: SAMPLE_LAST_CYCLE });
   const store = getStore();
   await store.ready();
   const last = await loadLastCycle(store as any);

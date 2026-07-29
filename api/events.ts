@@ -1,5 +1,7 @@
 import { getStore } from "./_lib/store.js";
 import { json } from "./_lib/respond.js";
+import { hasDatabase } from "./_lib/sample-fallback.js";
+import { SAMPLE_EVENTS } from "../src/sample/index.js";
 import {
   ALL_REGIONS,
   ALL_SOURCE_IDS,
@@ -12,6 +14,16 @@ import {
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+interface Filter { type?: CalamityType; region?: Region; source?: SourceId; }
+
+function applyFilter(events: ReadonlyArray<any>, filter: Filter) {
+  let out = events;
+  if (filter.type)   out = out.filter((e) => e.type === filter.type);
+  if (filter.region) out = out.filter((e) => e.region === filter.region);
+  if (filter.source) out = out.filter((e) => e.source === filter.source);
+  return [...out].sort((a, b) => (b.ingestedAt ?? 0) - (a.ingestedAt ?? 0));
+}
+
 function clamp(raw: string | null, fallback: number): number {
   if (raw === null) return fallback;
   const n = Number.parseInt(raw, 10);
@@ -19,16 +31,10 @@ function clamp(raw: string | null, fallback: number): number {
   return Math.min(500, n);
 }
 
-interface RecentEventsFilter {
-  type?: CalamityType;
-  region?: Region;
-  source?: SourceId;
-}
-
 export default async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const limit = clamp(url.searchParams.get("limit"), 50);
-  const filter: RecentEventsFilter = {};
+  const filter: Filter = {};
   const typeRaw = url.searchParams.get("type");
   const regionRaw = url.searchParams.get("region");
   const sourceRaw = url.searchParams.get("source");
@@ -38,6 +44,10 @@ export default async function GET(req: Request): Promise<Response> {
   }
   if (sourceRaw && (ALL_SOURCE_IDS as ReadonlyArray<string>).includes(sourceRaw)) {
     filter.source = sourceRaw as SourceId;
+  }
+  if (!hasDatabase()) {
+    const filtered = applyFilter(SAMPLE_EVENTS, filter).slice(0, limit);
+    return json({ events: filtered, filter });
   }
   const store = getStore();
   const events = await store.recentEvents(limit, filter);
