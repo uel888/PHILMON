@@ -1,39 +1,27 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-import { CalamityService } from "../src/calamityService.js";
-import { DedupeStore } from "../src/dedupeStore.js";
-import { TelegramNotifier } from "../src/telegramNotifier.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryStore } from "../src/store/inMemoryStore.js";
+import { TelegramNotifier } from "../src/services/telegramNotifier.js";
+import { CalamityService } from "../src/services/calamityService.js";
 import type { CalamitySource, SourceFetchResult } from "../src/sources/base.js";
 import type { CalamityEvent, SourceId } from "../src/types.js";
 
 function mkEvent(over: Partial<CalamityEvent> = {}): CalamityEvent {
   return {
     id: "x", source: "usgs", type: "earthquake", severity: "warning",
-    title: "t", description: "d", latitude: 0, longitude: 0, magnitude: null, magnitudeUnit: null,
-    depth: null, region: "global", occurredAt: 0, ingestedAt: 0, url: "", attributes: {},
+    title: "t", description: "d", latitude: 5.5, longitude: 125.5,
+    magnitude: 6, magnitudeUnit: "M", depth: 30,
+    region: "mindanao", occurredAt: 0, ingestedAt: 0, url: "", attributes: {},
     ...over,
   };
 }
 
 class FakeSource implements CalamitySource {
-  constructor(
-    public readonly id: SourceId,
-    private readonly events: CalamityEvent[],
-    private readonly errs: string[] = [],
-    public readonly displayName = id,
-    public readonly description = id,
-  ) {}
+  readonly displayName = "fake"; readonly description = "fake";
+  constructor(public readonly id: SourceId, public readonly events: CalamityEvent[]) {}
   async fetch(): Promise<SourceFetchResult> {
     return {
-      source: this.id,
-      fetched: this.events.length,
-      qualifying: this.events.length,
-      events: this.events,
-      errors: this.errs,
-      durationMs: 1,
+      source: this.id, fetched: this.events.length, qualifying: this.events.length,
+      events: this.events, errors: [], durationMs: 1,
     };
   }
 }
@@ -46,28 +34,25 @@ class FailingSource implements CalamitySource {
   }
 }
 
-let dir: string;
-let dedupe: DedupeStore;
+let dedupe = new InMemoryStore();
 let notifier: TelegramNotifier;
 let dispatchFetch: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "calamity-svc-"));
-  dedupe = new DedupeStore({ dbPath: join(dir, "svc.db") });
+  dedupe = new InMemoryStore();
   dispatchFetch = vi.fn().mockImplementation(() =>
-    Promise.resolve({ ok: true, status: 200, statusText: "OK",
-      text: async () => '{"ok":true}', json: async () => ({ ok: true, result: { message_id: 1 } }) } as Response),
+    Promise.resolve({
+      ok: true, status: 200, statusText: "OK",
+      text: async () => '{"ok":true}',
+      json: async () => ({ ok: true, result: { message_id: 1 } }),
+    } as Response),
   );
   notifier = new TelegramNotifier({
     botToken: "T",
     allowlist: new Set(["111", "222"]),
-    useDirectIp: false, fetchImpl: dispatchFetch as unknown as typeof fetch,
+    useDirectIp: false,
+    fetchImpl: dispatchFetch as unknown as typeof fetch,
   });
-});
-
-afterEach(() => {
-  dedupe.close();
-  rmSync(dir, { recursive: true, force: true });
 });
 
 describe("CalamityService", () => {
@@ -76,7 +61,7 @@ describe("CalamityService", () => {
       mkEvent({ id: "a1", type: "earthquake", magnitude: 6, latitude: 5, longitude: 125, region: "mindanao" }),
     ]);
     const b = new FakeSource("reliefweb", [
-      mkEvent({ id: "b1", type: "flood", region: "philippines" }),
+      mkEvent({ id: "b1", type: "flood", region: "philippines", latitude: 14.6, longitude: 121 }),
     ]);
     const svc = new CalamityService({
       sources: [a, b], notifier, dedupe,
@@ -86,7 +71,7 @@ describe("CalamityService", () => {
     expect(cycle.sources.find((s) => s.source === "usgs")!.qualifying).toBe(1);
     expect(cycle.sources.find((s) => s.source === "reliefweb")!.qualifying).toBe(1);
     expect(cycle.totals.qualifying).toBe(2);
-    expect(cycle.totals.dispatched).toBe(4); // 2 ids * 2 chats
+    expect(cycle.totals.dispatched).toBe(4); // 2 events * 2 chats
   });
 
   it("source failures do not block other sources", async () => {
@@ -98,7 +83,7 @@ describe("CalamityService", () => {
     });
     const cycle = await svc.runOnce();
     expect(cycle.totals.qualifying).toBe(1);
-    expect(cycle.totals.dispatched).toBe(2); // 1 event * 2 chats
+    expect(cycle.totals.dispatched).toBe(2);
     expect(cycle.totals.errors).toBe(1);
   });
 
@@ -112,9 +97,9 @@ describe("CalamityService", () => {
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
     const first = await svc.runOnce();
-    expect(first.totals.dispatched).toBe(4);  // 2 ids * 2 chats = 4
+    expect(first.totals.dispatched).toBe(4);
     const second = await svc.runOnce();
-    expect(second.totals.dispatched).toBe(0); // both dedup hit
+    expect(second.totals.dispatched).toBe(0);
     expect(second.totals.skippedDuplicate).toBeGreaterThanOrEqual(2);
   });
 });

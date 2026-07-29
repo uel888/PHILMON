@@ -3,7 +3,7 @@ import {
   AllowlistRejectionError,
   TelegramNotifier,
   formatAlert,
-} from "../src/telegramNotifier.js";
+} from "../src/services/telegramNotifier.js";
 import type { CalamityEvent } from "../src/types.js";
 
 function makeEvent(overrides: Partial<CalamityEvent> = {}): CalamityEvent {

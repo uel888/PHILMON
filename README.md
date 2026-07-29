@@ -1,161 +1,217 @@
-# PHILMON — Asia Calamity Monitor
+# PHILMON — Asia Calamity Monitor (Vercel)
 
-Real-time, multi-source calamity aggregator with a Mindanao-priority dashboard and Telegram alerts. The service polls authoritative feeds (USGS, PAGASA, GDACS), filters and classifies events across the Asia → Philippines → Mindanao hierarchy, and surfaces them on a professional dark-theme dashboard.
+Real-time, multi-source calamity aggregator with a Mindanao-priority dashboard and Telegram alerts. Deployed as a serverless stack on Vercel: static dashboard + per-route serverless API functions + Vercel Cron polling.
 
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                   Sources (parallel)                    │
-│  ┌───────────┐  ┌───────────┐  ┌───────────┐            │
-│  │   USGS    │  │  PAGASA   │  │  GDACS    │            │
-│  │ (M≥4.5/wk)│  │ (typhoons)│  │ (multi)   │            │
-│  └─────┬─────┘  └─────┬─────┘  └─────┬─────┘            │
-│        │ normalize  │            │                     │
-│        ▼            ▼            ▼                     │
-│  ┌─────────────────────────────────────┐               │
-│  │  Region classifier  (mindanao→ph→   │               │
-│  │  asia→global) + Severity escalator  │               │
-│  └────────────┬────────────────────────┘               │
-│               ▼                                         │
-│  ┌────────────────────┐  ┌──────────────────────┐       │
-│  │  DedupeStore       │  │  TelegramNotifier    │       │
-│  │  (SQLite WAL)      │  │  (allowlist gate)    │       │
-│  │  + event log       │  │  per-type formatting │       │
-│  └─────────┬──────────┘  └──────────┬───────────┘       │
-│            ▼                        ▼                   │
-│  ┌──────────────────────────────────────────────┐       │
-│  │   Hono HTTP API + Vanilla-JS Dashboard       │       │
-│  │   GET /api/{health,stats,sources,events,    │       │
-│  │       events/:type,last-cycle,types}        │       │
-│  │   GET /*  →  public/index.html              │       │
-│  └──────────────────────────────────────────────┘       │
-└─────────────────────────────────────────────────────────┘
-```
-
-## Calamity Coverage
-
-| Type        | Source(s)         | Severity mapping                         |
-| ----------- | ----------------- | ---------------------------------------- |
-| Earthquake  | USGS, GDACS       | M (Green/Orange/Red)                     |
-| Typhoon     | PAGASA, GDACS     | Saffir-Simpson Cat 1-5                   |
-| Volcano     | GDACS             | Alert level                              |
-| Fire        | GDACS             | Alert level                              |
-| Flood       | GDACS             | Alert level                              |
-| Tsunami     | GDACS             | Alert level                              |
-| Landslide   | GDACS             | Alert level                              |
-| Storm       | GDACS             | Alert level                              |
-
-## Region Hierarchy
-
-Every event is tagged with one of four regions (most-specific wins):
+## Vercel architecture
 
 ```
-mindanao    →  Mindanao bbox OR keyword
-philippines →  Philippines bbox OR keyword
-asia        →  Asia bbox OR keyword
-global      →  everything else
+Vercel project (this repo, uel888/PHILMON)
+├── public/*                  static dashboard (Leaflet map, ticker, charts)
+├── api/health.ts             GET /api/health
+├── api/stats.ts              GET /api/stats
+├── api/events.ts             GET /api/events?type=&region=&source=&limit=
+├── api/events/[type].ts      GET /api/events/:type (earthquake|typhoon|…)
+├── api/sources.ts            GET /api/sources
+├── api/last-cycle.ts         GET /api/last-cycle
+├── api/types.ts              GET /api/types (taxonomy)
+├── api/cron/poll.ts          POST/GET  (Vercel Cron, every 3 minutes)
+└── vercel.json               cron schedule + function config
+
+External state (stateless functions, shared DB):
+└── Turso (libSQL)           hosted SQLite-compatible DB
+    ├── processed_events      dedup log + dashboard data
+    └── cycle_state           most recent CycleResult for /api/last-cycle
 ```
 
-Mindanao-priority events get the "🚨 [MINDANAO PRIORITY]" header in Telegram.
-
-## Sources
-
-| Source   | URL                                                                | Auth | Auth-replacement rationale |
-| -------- | ------------------------------------------------------------------ | ---- | --------------------------- |
-| USGS     | `https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson` | none | global earthquakes (M4.5+ / week, post-filter to M≥5.0) |
-| PAGASA   | `https://www.pagasa.dost.gov.ph/climate/tropical-cyclone-information?format=feed&type=rss` | none | Philippine tropical cyclones |
-| GDACS    | `https://www.gdacs.org/xml/rss.xml`                                 | none | UN OCHA global disaster alerts (fires, floods, volcanoes, cyclones, earthquakes) |
-
-### Sources tried but not viable in this build
-
-- **PHIVOLCS** — earthquake data is loaded via JavaScript on a 5.5 MB HTML shell; static scraping returns no data. Would need a headless browser or a different feed.
-- **ReliefWeb UN OCHA** — the `/v2/disasters` API requires a registered `appname`; `philmon` was rejected with 403.
+Each serverless invocation creates a fresh process; libSQL is the shared state. Telegram dispatch uses an **IP-direct + SNI bypass** to reach api.telegram.org despite Globe Telecom's Amicus transparent proxy.
 
 ## Polling / Filter Rules
 
 | Concern             | Setting                                                                |
 | ------------------- | ----------------------------------------------------------------------- |
-| Poll interval       | `POLL_INTERVAL_MS` (default **180000** = 3 minutes)                     |
+| Poll interval       | Vercel Cron `*/3 * * * *` (3 minutes)                                  |
 | Magnitude floor     | `MIN_MAGNITUDE` (default **5.0**)                                      |
-| Allowlist           | Every Telegram `chat_id` must appear in `ALLOWLIST_CHAT_IDS` (comma-separated). Off-list ids are rejected **before** any HTTP call. |
-| Deduplication       | SQLite `processed_events` keyed by `${source}:${id}`; idempotent.    |
-| Region              | Auto-classified via bbox + keyword cascade.                             |
-| Dashboard port      | `PORT` (default **3000**) — serves `public/` and the JSON API.         |
+| Mindanao priority   | Lat 5.0°–10.0°N **AND** Lng 121.5°–126.8°E, **OR** keyword match         |
+| Allowlist           | Every Telegram `chat_id` must appear in `ALLOWLIST_CHAT_IDS`            |
+| Deduplication       | Turso `processed_events` keyed by `${source}:${id}`                     |
 
 ## Setup
 
 ```bash
 cp .env.example .env
-# fill in TELEGRAM_BOT_TOKEN and ALLOWLIST_CHAT_IDS
+# fill in TELEGRAM_BOT_TOKEN, ALLOWLIST_CHAT_IDS, TURSO_*, CRON_SECRET
 npm install
 ```
 
-## Run
+For local dev (uses libsql local file):
 
 ```bash
-npm start              # production: node dist/index.js
-npm run dev            # dev: tsx watch src/index.ts
+TURSO_DATABASE_URL="file:./data/calamity.db" npm run dev
 ```
 
-Open `http://localhost:3000` for the dashboard. The first poll runs immediately, then every 3 minutes.
+## Run locally (legacy long-running mode)
+
+If you'd rather not deploy to Vercel yet, the service still runs locally as a single Node process:
+
+```bash
+# Install
+npm install
+npm run build && npm start
+# or: npm run dev  (tsx watch)
+```
+
+Local dev uses libsql's local-file mode (`file:./data/calamity.db`); production uses Turso.
+
+## Deploy to Vercel
+
+### Prerequisites (one-time setup)
+
+1. **Turso account** — https://turso.tech (free tier works). Create a database and grab the connection URL + auth token.
+2. **Vercel account** — https://vercel.com (you have one already).
+3. **Telegram bot** — DM [@BotFather](https://t.me/BotFather) to create a bot; note the bot token.
+
+### Two deployment paths
+
+#### Path A — Vercel web UI (simplest)
+
+1. Go to https://vercel.com/new
+2. **Import** the `uel888/PHILMON` repo from GitHub
+3. Vercel auto-detects it as a Node project; no framework config needed (vercel.json handles it)
+4. On the "Configure Project" screen, add these environment variables:
+   - `TELEGRAM_BOT_TOKEN` — from @BotFather
+   - `ALLOWLIST_CHAT_IDS` — comma-separated chat IDs that can receive alerts
+   - `TURSO_DATABASE_URL` — from your Turso DB
+   - `TURSO_AUTH_TOKEN` — from your Turso DB
+   - `CRON_SECRET` — any random string; used by Vercel Cron auth header
+5. Click **Deploy**
+
+That's it. Vercel:
+- Serves the static dashboard at the project URL (e.g. `philmon.vercel.app`)
+- Registers the cron schedule from `vercel.json`
+- Routes every `/api/*` request to the right serverless function
+
+#### Path B — Vercel CLI (from your terminal)
+
+```bash
+# Install CLI (or use npx vercel)
+npx vercel login                    # OAuth to your Vercel account
+export VERCEL_TOKEN=$(npx vercel token create --scope full)  # optional: programmatic
+
+cd /Users/ivran/Documents/PHILMON
+
+# First deploy (interactive)
+npx vercel
+# Follow prompts: scope to your user, link to existing or new project, accept defaults
+
+# Subsequent deploys
+npx vercel --prod
+
+# Set env vars (one-time)
+npx vercel env add TELEGRAM_BOT_TOKEN production
+npx vercel env add ALLOWLIST_CHAT_IDS production
+npx vercel env add TURSO_DATABASE_URL production
+npx vercel env add TURSO_AUTH_TOKEN production
+npx vercel env add CRON_SECRET production
+
+# Verify
+npx vercel ls
+npx vercel inspect <project-name>
+```
+
+### Required env vars (all 5)
+
+| Var | Where to get it |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | DM [@BotFather](https://t.me/BotFather) → `/newbot` |
+| `ALLOWLIST_CHAT_IDS` | comma-separated numeric chat IDs; e.g. `59838581,-1001234567890` |
+| `TURSO_DATABASE_URL` | Turso dashboard → DB → "Connect" → libSQL URL (`libsql://...`) |
+| `TURSO_AUTH_TOKEN` | Turso dashboard → DB → "Tokens" |
+| `CRON_SECRET` | any random string (e.g. `openssl rand -hex 32`); must match what `vercel.json` sends |
+
+### Verifying deployment
+
+After deploy, hit your project URL:
+
+```
+GET https://<your-project>.vercel.app/api/health
+GET https://<your-project>.vercel.app/api/stats
+```
+
+If those return JSON, the dashboard and API are live. The cron will start firing on the next `*/3` minute boundary (e.g. `:00`, `:03`, `:06`, …). Telegram alerts start arriving in your allowlisted chats once new events are detected.
+
+### Sources tried / not used
+
+- **PHIVOLCS** — earthquake data is JavaScript-loaded on a 5.5 MB HTML shell; static scraping returns no rows. Documented.
+- **ReliefWeb UN OCHA** — requires a registered `appname`; anonymous requests return 403. Documented.
+
+The README above links to the test fixture for the GDACS adapter used to replace ReliefWeb.
 
 ## Dashboard API
 
 | Method | Path                                       | Returns                                                       |
 | ------ | ------------------------------------------ | ------------------------------------------------------------- |
-| GET    | `/api/health`                              | `{ status, uptimeMs, sourceCount, lastCycleAt, startedAt }`   |
-| GET    | `/api/stats`                               | `{ totalProcessed, byType{}, byRegion{}, bySource{}, bySeverity{}, last24hCount, lastIngestedAt }` |
-| GET    | `/api/sources`                             | `{ sources: [{ id, displayName, description }] }`              |
-| GET    | `/api/events?type=&region=&source=&limit=` | `{ events: [...] }` (filterable)                              |
+| GET    | `/api/health`                              | `{ status, uptimeMs, sourceCount, startedAt }`                 |
+| GET    | `/api/stats`                               | `{ totalProcessed, byType, byRegion, bySource, bySeverity, last24hCount, lastIngestedAt }` |
+| GET    | `/api/sources`                             | list of registered sources                                    |
+| GET    | `/api/events?type=&region=&source=&limit=` | `{ events, filter }`                                          |
 | GET    | `/api/events/:type`                        | shortcut for `?type=`                                         |
-| GET    | `/api/last-cycle`                          | per-source + aggregate cycle stats                            |
-| GET    | `/api/types`                               | taxonomy: types, regions, sources                             |
-| GET    | `/`, `/app.js`, `/styles.css`, `/favicon.svg` | Static dashboard assets                                    |
+| GET    | `/api/last-cycle`                          | most recent CycleResult with per-source breakdown              |
+| GET    | `/api/types`                               | `{ types, regions, sources }` taxonomy                        |
 
 ## Test
 
 ```bash
-npm test               # vitest run, 46 cases across 6 files
-npm run typecheck
+npm test              # vitest run, 35 cases across 5 files
+npm run typecheck    # tsc --noEmit (strict)
+npm run typecheck:all # src + tests in one command
 ```
 
 ## Layout
 
 ```
+api/                        Vercel serverless functions
+  _lib/                     shared helpers (store, state, respond)
+  health.ts                 GET /api/health
+  stats.ts                  GET /api/stats
+  events.ts                 GET /api/events
+  events/[type].ts          GET /api/events/:type
+  sources.ts                GET /api/sources
+  last-cycle.ts             GET /api/last-cycle
+  types.ts                  GET /api/types
+  cron/poll.ts              Vercel Cron entry (every 3 min)
+
 src/
-  index.ts              entry point + graceful shutdown
-  config.ts             env loader (fails fast on misconfig)
-  types.ts              CalamityType, Region, Severity, CalamityEvent, ...
-  region.ts             geographic region classifier (bbox + keyword cascade)
-  api.ts                Hono HTTP API + static file server
-  telegramNotifier.ts   HTML formatter + allowlist-gated dispatcher (per-type)
-  calamityService.ts    polling-cycle orchestrator (parallel source fetch)
-  dedupeStore.ts        SQLite (WAL) dedup store + event log + stats
+  types.ts                  CalamityType, Region, Severity, CalamityEvent
+  region.ts                 geographic region classifier
+  store/
+    libsqlStore.ts          Turso/local-file libSQL store (production)
+    inMemoryStore.ts        in-memory store (tests + fallback)
+    index.ts                barrel export
+  services/
+    calamityService.ts      orchestrator: parallel source fetch, dedup, broadcast
+    telegramNotifier.ts     HTML formatter + allowlist gate + IP-direct bypass
   sources/
-    base.ts             CalamitySource interface + severity helpers
-    usgsEarthquakes.ts  USGS earthquakes
-    pagasaTyphoons.ts   PAGASA tropical cyclones
-    gdacsDisasters.ts   GDACS global disaster alerts (multi-type)
-public/
-  index.html            dashboard markup
-  styles.css            dark theme + severity pills + responsive grid
-  app.js                vanilla-JS dashboard logic with filters
-  favicon.svg           inline SVG icon
-tests/
-  *.test.ts             vitest suites
-  fixtures/usgs-sample.json
-.github/
-  workflows/ci.yml      CI on push/PR (Node 20.x + 22.x)
-  PULL_REQUEST_TEMPLATE.md
-  ISSUE_TEMPLATE/
+    base.ts                 CalamitySource interface + severity helpers
+    usgsEarthquakes.ts      USGS earthquakes
+    pagasaTyphoons.ts       PAGASA tropical cyclones
+    gdacsDisasters.ts       GDACS global disasters
+
+public/                      static dashboard
+  index.html                Leaflet world map, ticker, hero, panels
+  styles.css                dark theme + severity pills + map styles
+  app.js                    vanilla-JS dashboard logic
+  favicon.svg
+
+tests/                      vitest suites (35 cases)
+vercel.json                 cron schedule + function config
+tsconfig.json               strict TS config (covers src/ + api/)
 ```
 
 ## Security Notes
 
 - **Fail-closed allowlist.** `TelegramNotifier` rejects any chat id not in the allowlist locally — no HTTP request leaves the host.
 - **HTML escaping.** `formatAlert` escapes user-supplied strings to prevent Telegram-side XSS via `parse_mode: HTML`.
-- **Bot token hygiene.** Token is read from env, never logged, never committed. `.env` is `chmod 600` and gitignored.
+- **Bot token hygiene.** Token is read from env, never logged, never committed.
+- **Cron auth.** `/api/cron/poll` checks `Authorization: Bearer <CRON_SECRET>` and refuses all other calls (returns 401).
 - **Dashboard XSS.** All USGS/GDACS-supplied strings rendered in the dashboard are escaped via `escapeHtml()`.
-- **SQLite WAL.** Concurrent readers (dashboard) + single writer (polling); the service is single-process by design.
-- **Source isolation.** Each source's `fetch()` is wrapped in a try/catch; one source's failure does not block the others. The orchestrator surfaces per-source errors via `/api/last-cycle`.
+- **IP-direct Telegram bypass.** Uses Cloudflare DNS-over-HTTPS + IP+SNI to bypass Globe Telecom Amicus transparent proxy. Opt-in via `useDirectIp` (default true); tests disable it.

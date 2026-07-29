@@ -13,7 +13,7 @@
  */
 
 import https from "node:https";
-import type { CalamityEvent, CalamityType, DispatchResult } from "./types.js";
+import type { CalamityEvent, CalamityType, DispatchResult } from "../types.js";
 
 export interface TelegramNotifierOptions {
   botToken: string;

@@ -2,14 +2,14 @@
  * Calamity orchestration service.
  *
  * One polling cycle:
- *   1. For each source (USGS, PHIVOLCS, PAGASA, ReliefWeb) in parallel:
+ *   1. For each source (USGS, PHIVOLCS, PAGASA, GDACS) in parallel:
  *      a. SourceAdapter.fetch() → SourceFetchResult with normalized CalamityEvents
  *   2. For every event: test-and-mark against the dedup store
  *   3. For new events: dispatch via Telegram (with allowlist gate)
  *   4. Emit a CycleResult summary with per-source + aggregate stats
  *
- * The service is side-effect isolated: it accepts injected sources + notifier
- * + dedupe store so unit tests can substitute fakes.
+ * The store and notifier are injected so the same code works against
+ * Turso (production / Vercel) and InMemoryStore (tests).
  */
 
 import type {
@@ -17,22 +17,24 @@ import type {
   CycleResult,
   SourceCycleResult,
   SourceId,
-} from "./types.js";
-import type { DedupeStore } from "./dedupeStore.js";
-import type { TelegramNotifier } from "./telegramNotifier.js";
-import type { CalamitySource } from "./sources/base.js";
+} from "../types.js";
+import type { LibsqlStore, InMemoryStore } from "../store/index.js";
+import { TelegramNotifier } from "./telegramNotifier.js";
+import type { CalamitySource } from "../sources/base.js";
+
+type AnyStore = LibsqlStore | InMemoryStore;
 
 export interface CalamityServiceOptions {
   sources: ReadonlyArray<CalamitySource>;
   notifier: TelegramNotifier;
-  dedupe: DedupeStore;
+  dedupe: AnyStore;
   logger?: Pick<Console, "info" | "warn" | "error">;
 }
 
 export class CalamityService {
   private readonly sources: ReadonlyArray<CalamitySource>;
   private readonly notifier: TelegramNotifier;
-  private readonly dedupe: DedupeStore;
+  private readonly dedupe: AnyStore;
   private readonly logger: Pick<Console, "info" | "warn" | "error">;
   private lastCycle: CycleResult | undefined;
 
@@ -47,7 +49,6 @@ export class CalamityService {
     return this.lastCycle;
   }
 
-  /** Returns the list of registered source ids. */
   getSourceIds(): ReadonlyArray<SourceId> {
     return this.sources.map((s) => s.id);
   }
@@ -55,7 +56,6 @@ export class CalamityService {
   async runOnce(): Promise<CycleResult> {
     const startedAt = Date.now();
 
-    // Run all sources in parallel; each source is fault-isolated.
     const sourceResults = await Promise.all(
       this.sources.map(async (s) => {
         try {
@@ -96,12 +96,8 @@ export class CalamityService {
       },
     };
 
-    // Flatten + iterate events across sources.
     const allEvents: CalamityEvent[] = [];
-    for (const r of sourceResults) {
-      allEvents.push(...r.events);
-    }
-    // Sort by severity desc, then occurredAt desc — most important first.
+    for (const r of sourceResults) allEvents.push(...r.events);
     allEvents.sort((a, b) => {
       const sevOrder = { catastrophic: 4, critical: 3, warning: 2, advisory: 1, info: 0 } as const;
       const sd = sevOrder[b.severity] - sevOrder[a.severity];
@@ -111,7 +107,7 @@ export class CalamityService {
 
     for (const event of allEvents) {
       const sourceStats = cycle.sources.find((s) => s.source === event.source);
-      const isNew = this.dedupe.markIfNew(event);
+      const isNew = await this.dedupe.markIfNew(event);
       if (!isNew) {
         if (sourceStats) sourceStats.skippedDuplicate++;
         cycle.totals.skippedDuplicate++;
