@@ -1,4 +1,9 @@
 # Calamity Notifier
+<!-- BADGES -->
+[![CI](https://github.com/uel888/PHILMON/actions/workflows/ci.yml/badge.svg)](https://github.com/uel888/PHILMON/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
+[![Node](https://img.shields.io/badge/node-%E2%89%A520-339933)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/typescript-strict-3178c6)](https://www.typescriptlang.org)
 
 Real-time backend + dashboard that polls the **USGS GeoJSON earthquake feed**, filters events of interest, dispatches formatted alerts to a Telegram chat allowlist, and exposes a live monitoring dashboard.
 
