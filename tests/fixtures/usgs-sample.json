@@ -1,0 +1,140 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "generated": 1721000000000,
+    "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson",
+    "title": "USGS Earthquakes",
+    "api": "1.10.0",
+    "count": 6
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "us7000mind1",
+      "properties": {
+        "mag": 6.2,
+        "place": "100km S of Davao, Philippines",
+        "time": 1721000000000,
+        "updated": 1721000000000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000mind1",
+        "title": "M 6.2 - 100km S of Davao, Philippines",
+        "felt": null,
+        "tsunami": 0,
+        "sig": 600,
+        "type": "earthquake",
+        "depth": 35.5,
+        "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us7000mind1.geojson",
+        "status": "reviewed"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [125.5, 5.5, 35.5]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000mind2",
+      "properties": {
+        "mag": 5.8,
+        "place": "Mindanao, Philippines",
+        "time": 1721000010000,
+        "updated": 1721000010000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000mind2",
+        "title": "M 5.8 - Mindanao, Philippines",
+        "felt": 12,
+        "tsunami": 0,
+        "sig": 520,
+        "type": "earthquake",
+        "depth": 20.0,
+        "detail": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/detail/us7000mind2.geojson",
+        "status": "reviewed"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [124.0, 8.0, 20.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000low1",
+      "properties": {
+        "mag": 4.2,
+        "place": "10km E of Manila, Philippines",
+        "time": 1721000020000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000low1",
+        "title": "M 4.2 - 10km E of Manila, Philippines",
+        "tsunami": 0,
+        "sig": 280,
+        "type": "earthquake",
+        "depth": 10.0,
+        "detail": "",
+        "status": "reviewed"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [121.0, 14.6, 10.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000fiji",
+      "properties": {
+        "mag": 7.1,
+        "place": "300km W of Suva, Fiji",
+        "time": 1721000030000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000fiji",
+        "title": "M 7.1 - 300km W of Suva, Fiji",
+        "tsunami": 0,
+        "sig": 800,
+        "type": "earthquake",
+        "depth": 100.0,
+        "detail": "",
+        "status": "reviewed"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [177.5, -18.0, 100.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000zamb",
+      "properties": {
+        "mag": 5.4,
+        "place": "50km NW of Zamboanga, Philippines",
+        "time": 1721000040000,
+        "url": "https://earthquake.usgs.gov/earthquakes/eventpage/us7000zamb",
+        "title": "M 5.4 - 50km NW of Zamboanga, Philippines",
+        "tsunami": 0,
+        "sig": 420,
+        "type": "earthquake",
+        "depth": 25.0,
+        "detail": "",
+        "status": "reviewed"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [122.0, 7.0, 25.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "us7000nonum",
+      "properties": {
+        "mag": null,
+        "place": "test",
+        "time": 1721000050000,
+        "tsunami": 0,
+        "sig": 0,
+        "type": "earthquake",
+        "depth": 0,
+        "detail": "",
+        "status": "reviewed"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [125.0, 6.0, 10.0]
+      }
+    }
+  ]
+}

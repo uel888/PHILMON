@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Calamity Notifier · Dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">🌍</span>
+        <div>
+          <h1>Calamity Notifier</h1>
+          <p class="subtitle">USGS M≥5.0 monitor · Mindanao-priority alerts</p>
+        </div>
+      </div>
+      <div class="status">
+        <span class="dot" id="statusDot" data-state="unknown"></span>
+        <span id="statusText">checking…</span>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="cards" aria-label="Key metrics">
+        <article class="card">
+          <h2>Total processed</h2>
+          <p class="metric" id="m-total">—</p>
+          <p class="hint">All qualifying events ever recorded</p>
+        </article>
+        <article class="card card-priority">
+          <h2>Mindanao priority</h2>
+          <p class="metric" id="m-mindanao">—</p>
+          <p class="hint">Events flagged with 🚨 header</p>
+        </article>
+        <article class="card">
+          <h2>Last 24 hours</h2>
+          <p class="metric" id="m-24h">—</p>
+          <p class="hint">Newly processed in the past day</p>
+        </article>
+        <article class="card">
+          <h2>Last cycle</h2>
+          <p class="metric metric-sm" id="m-last">never</p>
+          <p class="hint" id="m-last-detail">awaiting first poll</p>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Recent earthquakes</h2>
+          <div class="tabs" role="tablist">
+            <button class="tab active" data-tab="all" role="tab" aria-selected="true">All</button>
+            <button class="tab" data-tab="mindanao" role="tab" aria-selected="false">
+              Mindanao only <span class="badge" id="mindanaoBadge">0</span>
+            </button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="events" aria-live="polite">
+            <thead>
+              <tr>
+                <th scope="col">Magnitude</th>
+                <th scope="col">Location</th>
+                <th scope="col">Depth</th>
+                <th scope="col">Coordinates</th>
+                <th scope="col">Processed (UTC)</th>
+                <th scope="col"></th>
+              </tr>
+            </thead>
+            <tbody id="eventsBody">
+              <tr>
+                <td colspan="6" class="empty">Loading…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Last cycle summary</h2>
+        <div class="cycle-grid" id="cycleGrid">
+          <div class="kv"><span class="k">Fetched</span><span class="v" id="c-fetched">—</span></div>
+          <div class="kv"><span class="k">Qualifying</span><span class="v" id="c-qualifying">—</span></div>
+          <div class="kv"><span class="k">Dispatched</span><span class="v" id="c-dispatched">—</span></div>
+          <div class="kv"><span class="k">Dedup hits</span><span class="v" id="c-dedup">—</span></div>
+          <div class="kv"><span class="k">Rejected</span><span class="v" id="c-rejected">—</span></div>
+          <div class="kv"><span class="k">Errors</span><span class="v" id="c-errors">—</span></div>
+          <div class="kv"><span class="k">Duration</span><span class="v" id="c-duration">—</span></div>
+          <div class="kv"><span class="k">Finished</span><span class="v" id="c-finished">—</span></div>
+        </div>
+        <details class="errors" id="errorsBox" hidden>
+          <summary>Error log</summary>
+          <pre id="errorsList"></pre>
+        </details>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>auto-refresh: 15s · USGS · <a href="/api/health" target="_blank" rel="noopener">/api/health</a></span>
+    </footer>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>
