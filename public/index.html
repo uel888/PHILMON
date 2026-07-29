@@ -3,101 +3,167 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Calamity Notifier · Dashboard</title>
+    <title>PHILMON · Asia Calamity Monitor</title>
+    <meta name="description" content="PHILMON aggregates real-time calamity reports across Asia, the Philippines, and Mindanao: earthquakes, typhoons, fires, floods, volcanoes, and more." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="logo" aria-hidden="true">🌍</span>
-        <div>
-          <h1>Calamity Notifier</h1>
-          <p class="subtitle">USGS M≥5.0 monitor · Mindanao-priority alerts</p>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28">
+            <defs>
+              <radialGradient id="brandg" cx="50%" cy="40%" r="60%">
+                <stop offset="0%" stop-color="#6bd1ff"/>
+                <stop offset="100%" stop-color="#4f8cff"/>
+              </radialGradient>
+            </defs>
+            <rect width="32" height="32" rx="6" fill="#0b1020"/>
+            <circle cx="16" cy="16" r="9" fill="url(#brandg)"/>
+            <path d="M16 8 L17 14 L23 15 L18.5 19 L19.5 25 L16 22 L12.5 25 L13.5 19 L9 15 L15 14 Z" fill="#ff5252"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>PHILMON</h1>
+          <p class="subtitle">Asia Calamity Monitor · Mindanao-Priority Alerts</p>
         </div>
       </div>
+      <nav class="topnav" aria-label="filters">
+        <button class="chip active" data-filter-region="all" type="button">All Regions</button>
+        <button class="chip" data-filter-region="mindanao" type="button">🚨 Mindanao</button>
+        <button class="chip" data-filter-region="philippines" type="button">🇵🇭 Philippines</button>
+        <button class="chip" data-filter-region="asia" type="button">🌏 Asia</button>
+        <span class="chip-sep" aria-hidden="true"></span>
+        <button class="chip chip-type active" data-filter-type="all" type="button">All Types</button>
+        <button class="chip chip-type" data-filter-type="earthquake" type="button">🌍 Quakes</button>
+        <button class="chip chip-type" data-filter-type="typhoon" type="button">🌀 Typhoons</button>
+        <button class="chip chip-type" data-filter-type="volcano" type="button">🌋 Volcanoes</button>
+        <button class="chip chip-type" data-filter-type="fire" type="button">🔥 Fires</button>
+        <button class="chip chip-type" data-filter-type="flood" type="button">🌊 Floods</button>
+      </nav>
       <div class="status">
         <span class="dot" id="statusDot" data-state="unknown"></span>
-        <span id="statusText">checking…</span>
+        <span id="statusText">connecting…</span>
       </div>
     </header>
 
     <main class="container">
-      <section class="cards" aria-label="Key metrics">
-        <article class="card">
-          <h2>Total processed</h2>
-          <p class="metric" id="m-total">—</p>
-          <p class="hint">All qualifying events ever recorded</p>
+      <section class="hero" aria-label="Hero summary">
+        <div class="hero-left">
+          <p class="eyebrow">Asia · Philippines · Mindanao</p>
+          <h2 class="hero-title">All eyes on <span class="hl">calamity</span>, all the time.</h2>
+          <p class="hero-sub">
+            PHILMON aggregates real-time earthquake, typhoon, volcano, fire, flood and tsunami
+            reports from <strong>USGS</strong>, <strong>PHIVOLCS</strong>, <strong>PAGASA</strong>, and
+            <strong>UN OCHA ReliefWeb</strong>. Mindanao is flagged first. Telegram alerts fan out to
+            your allowlisted channels the moment a qualifying event lands.
+          </p>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat">
+            <p class="num" id="hero-total">—</p>
+            <p class="lab">events tracked</p>
+          </div>
+          <div class="hero-stat priority">
+            <p class="num" id="hero-mindanao">—</p>
+            <p class="lab">Mindanao priority</p>
+          </div>
+          <div class="hero-stat">
+            <p class="num" id="hero-philippines">—</p>
+            <p class="lab">Philippines</p>
+          </div>
+          <div class="hero-stat">
+            <p class="num" id="hero-asia">—</p>
+            <p class="lab">Asia</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-by-type" aria-label="Events by type">
+        <article class="card type-card" data-type="earthquake">
+          <header><span class="emoji">🌍</span><h3>Earthquakes</h3></header>
+          <p class="metric" id="t-earthquake">—</p>
+          <p class="hint">M≥5.0 · USGS + PHIVOLCS</p>
         </article>
-        <article class="card card-priority">
-          <h2>Mindanao priority</h2>
-          <p class="metric" id="m-mindanao">—</p>
-          <p class="hint">Events flagged with 🚨 header</p>
+        <article class="card type-card" data-type="typhoon">
+          <header><span class="emoji">🌀</span><h3>Typhoons</h3></header>
+          <p class="metric" id="t-typhoon">—</p>
+          <p class="hint">Active PAGASA bulletins</p>
         </article>
-        <article class="card">
-          <h2>Last 24 hours</h2>
-          <p class="metric" id="m-24h">—</p>
-          <p class="hint">Newly processed in the past day</p>
+        <article class="card type-card" data-type="volcano">
+          <header><span class="emoji">🌋</span><h3>Volcanoes</h3></header>
+          <p class="metric" id="t-volcano">—</p>
+          <p class="hint">ReliefWeb reports</p>
         </article>
-        <article class="card">
-          <h2>Last cycle</h2>
-          <p class="metric metric-sm" id="m-last">never</p>
-          <p class="hint" id="m-last-detail">awaiting first poll</p>
+        <article class="card type-card" data-type="fire">
+          <header><span class="emoji">🔥</span><h3>Fires</h3></header>
+          <p class="metric" id="t-fire">—</p>
+          <p class="hint">Wildfire / structure fire</p>
+        </article>
+        <article class="card type-card" data-type="flood">
+          <header><span class="emoji">🌊</span><h3>Floods</h3></header>
+          <p class="metric" id="t-flood">—</p>
+          <p class="hint">Riverine / coastal</p>
+        </article>
+        <article class="card type-card" data-type="other">
+          <header><span class="emoji">⚠️</span><h3>Other</h3></header>
+          <p class="metric" id="t-other">—</p>
+          <p class="hint">Landslide · storm · tsunami</p>
         </article>
       </section>
 
-      <section class="panel">
+      <section class="panel" aria-label="Recent events">
         <div class="panel-head">
-          <h2>Recent earthquakes</h2>
-          <div class="tabs" role="tablist">
-            <button class="tab active" data-tab="all" role="tab" aria-selected="true">All</button>
-            <button class="tab" data-tab="mindanao" role="tab" aria-selected="false">
-              Mindanao only <span class="badge" id="mindanaoBadge">0</span>
-            </button>
-          </div>
+          <h2 id="events-title">Recent events</h2>
+          <p class="panel-sub" id="events-sub">live · auto-refresh every 15 s</p>
         </div>
         <div class="table-wrap">
           <table class="events" aria-live="polite">
             <thead>
               <tr>
+                <th scope="col">Severity</th>
+                <th scope="col">Type</th>
+                <th scope="col">Region</th>
                 <th scope="col">Magnitude</th>
-                <th scope="col">Location</th>
-                <th scope="col">Depth</th>
-                <th scope="col">Coordinates</th>
-                <th scope="col">Processed (UTC)</th>
-                <th scope="col"></th>
+                <th scope="col">Title</th>
+                <th scope="col">When (UTC)</th>
+                <th scope="col">Source</th>
               </tr>
             </thead>
             <tbody id="eventsBody">
-              <tr>
-                <td colspan="6" class="empty">Loading…</td>
-              </tr>
+              <tr><td colspan="7" class="empty">Loading…</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section class="panel">
-        <h2>Last cycle summary</h2>
-        <div class="cycle-grid" id="cycleGrid">
-          <div class="kv"><span class="k">Fetched</span><span class="v" id="c-fetched">—</span></div>
-          <div class="kv"><span class="k">Qualifying</span><span class="v" id="c-qualifying">—</span></div>
-          <div class="kv"><span class="k">Dispatched</span><span class="v" id="c-dispatched">—</span></div>
-          <div class="kv"><span class="k">Dedup hits</span><span class="v" id="c-dedup">—</span></div>
-          <div class="kv"><span class="k">Rejected</span><span class="v" id="c-rejected">—</span></div>
-          <div class="kv"><span class="k">Errors</span><span class="v" id="c-errors">—</span></div>
-          <div class="kv"><span class="k">Duration</span><span class="v" id="c-duration">—</span></div>
-          <div class="kv"><span class="k">Finished</span><span class="v" id="c-finished">—</span></div>
+      <section class="panel sources-panel" aria-label="Sources">
+        <div class="panel-head">
+          <h2>Data sources</h2>
+          <p class="panel-sub">PHILMON aggregates from authoritative feeds · sources fail independently</p>
         </div>
+        <div class="sources-grid" id="sourcesGrid"></div>
+      </section>
+
+      <section class="panel cycle-panel" aria-label="Last cycle">
+        <div class="panel-head">
+          <h2>Last cycle</h2>
+          <p class="panel-sub" id="cycleSub">—</p>
+        </div>
+        <div class="cycle-grid" id="cycleGrid"></div>
         <details class="errors" id="errorsBox" hidden>
-          <summary>Error log</summary>
+          <summary>Source errors</summary>
           <pre id="errorsList"></pre>
         </details>
       </section>
     </main>
 
     <footer class="footer">
-      <span>auto-refresh: 15s · USGS · <a href="/api/health" target="_blank" rel="noopener">/api/health</a></span>
+      <span>PHILMON · USGS · PHIVOLCS · PAGASA · ReliefWeb · auto-refresh 15 s · <a href="/api/health" target="_blank" rel="noopener">/api/health</a></span>
     </footer>
 
     <script src="/app.js" defer></script>

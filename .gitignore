@@ -11,3 +11,7 @@ data/*.db-shm
 .DS_Store
 .vscode/
 .idea/
+
+# Obsolete migration artifacts
+src/usgsClient.ts.removed
+*.bak

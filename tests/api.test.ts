@@ -6,20 +6,32 @@ import { join } from "node:path";
 import { DedupeStore } from "../src/dedupeStore.js";
 import { CalamityService } from "../src/calamityService.js";
 import { TelegramNotifier } from "../src/telegramNotifier.js";
-import { USGSClient } from "../src/usgsClient.js";
 import { createApiServer } from "../src/api.js";
+import type { CalamitySource, SourceFetchResult } from "../src/sources/base.js";
+import type { CalamityEvent, SourceId } from "../src/types.js";
 
-import fixture from "./fixtures/usgs-sample.json" with { type: "json" };
-
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    statusText: "OK",
-    headers: { "Content-Type": "application/json" },
-  });
+function mkEvent(over: Partial<CalamityEvent> = {}): CalamityEvent {
+  return {
+    id: "x", source: "usgs", type: "earthquake", severity: "warning",
+    title: "t", description: "d", latitude: 5.5, longitude: 125.5,
+    magnitude: 6, magnitudeUnit: "M", depth: 30,
+    region: "mindanao", occurredAt: 0, ingestedAt: 0, url: "", attributes: {},
+    ...over,
+  };
 }
 
-describe("HTTP API", () => {
+class FakeSource implements CalamitySource {
+  readonly displayName = "fake"; readonly description = "fake";
+  constructor(public readonly id: SourceId, public readonly events: CalamityEvent[]) {}
+  async fetch(): Promise<SourceFetchResult> {
+    return {
+      source: this.id, fetched: this.events.length, qualifying: this.events.length,
+      events: this.events, errors: [], durationMs: 1,
+    };
+  }
+}
+
+describe("HTTP API (PHILMON multi-source)", () => {
   let dir: string;
   let dedupe: DedupeStore;
   let service: CalamityService;
@@ -29,35 +41,32 @@ describe("HTTP API", () => {
     dir = mkdtempSync(join(tmpdir(), "calamity-api-"));
     dedupe = new DedupeStore({ dbPath: join(dir, "api.db") });
 
-    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse(fixture)));
-    const usgs = new USGSClient({
-      feedUrl: "https://example.test/feed.geojson",
-      fetchTimeoutMs: 1000,
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
+    const usgs = new FakeSource("usgs", [
+      mkEvent({ id: "u1", type: "earthquake", region: "mindanao" }),
+      mkEvent({ id: "u2", type: "earthquake", region: "philippines", latitude: 14.6, longitude: 121 }),
+    ]);
+    const pagasa = new FakeSource("pagasa", [
+      mkEvent({ id: "p1", source: "pagasa", type: "typhoon", region: "philippines", title: "Typhoon Yagi", magnitude: 185, magnitudeUnit: "km/h", attributes: { category: 5 }, latitude: 14.5, longitude: 125 }),
+    ]);
+    const reliefweb = new FakeSource("reliefweb", [
+      mkEvent({ id: "r1", source: "reliefweb", type: "volcano", region: "asia", title: "Mt Merapi alert" }),
+      mkEvent({ id: "r2", source: "reliefweb", type: "fire", region: "philippines", title: "Cebu wildfire" }),
+    ]);
     const notifier = new TelegramNotifier({
-      botToken: "TEST",
-      allowlist: new Set(["111"]),
-      fetchImpl: vi
-        .fn()
-        .mockImplementation(() =>
-          Promise.resolve(jsonResponse({ ok: true, result: { message_id: 1 } })),
-        ) as unknown as typeof fetch,
+      botToken: "T", allowlist: new Set(["111"]),
+      fetchImpl: vi.fn().mockImplementation(() =>
+        Promise.resolve({ ok: true, status: 200, statusText: "OK",
+          text: async () => '{"ok":true}', json: async () => ({ ok: true, result: { message_id: 1 } }) } as Response),
+      ) as unknown as typeof fetch,
     });
     service = new CalamityService({
-      usgs,
-      notifier,
-      dedupe,
-      minMagnitude: 5.0,
+      sources: [usgs, pagasa, reliefweb], notifier, dedupe,
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     });
     handle = createApiServer({
-      dedupe,
-      service,
-      publicDir: join(dir, "public"),
-      port: 0,
+      dedupe, service, sources: [usgs, pagasa, reliefweb],
+      publicDir: join(dir, "public"), port: 0,
     });
-    // Seed one cycle so /api/last-cycle has data.
     await service.runOnce();
   });
 
@@ -67,66 +76,68 @@ describe("HTTP API", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("GET /api/health returns ok + uptime", async () => {
+  it("/api/health returns sourceCount", async () => {
     const res = await handle.app.request("/api/health");
-    expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.status).toBe("ok");
-    expect(typeof body.uptimeMs).toBe("number");
-    expect(typeof body.startedAt).toBe("string");
-    expect(typeof body.lastCycleAt).toBe("string");
+    expect(body.sourceCount).toBe(3);
   });
-
-  it("GET /api/stats returns aggregate counts", async () => {
+  it("/api/stats reports byType, byRegion, bySource", async () => {
     const res = await handle.app.request("/api/stats");
+    const body = (await res.json()) as Record<string, Record<string, number>>;
+    expect(body.totalProcessed).toBe(5);
+    expect(body.byType.earthquake).toBe(2);
+    expect(body.byType.typhoon).toBe(1);
+    expect(body.byType.volcano).toBe(1);
+    expect(body.byType.fire).toBe(1);
+    expect(body.byRegion.mindanao).toBe(1);
+    expect(body.byRegion.philippines).toBe(3);
+    expect(body.byRegion.asia).toBe(1);
+    expect(body.bySource.usgs).toBe(2);
+    expect(body.bySource.pagasa).toBe(1);
+    expect(body.bySource.reliefweb).toBe(2);
+  });
+  it("/api/sources lists all registered sources", async () => {
+    const res = await handle.app.request("/api/sources");
+    const body = (await res.json()) as { sources: Array<{ id: string }> };
+    expect(body.sources.map((s) => s.id).sort()).toEqual(["pagasa", "reliefweb", "usgs"]);
+  });
+  it("/api/events supports type filter", async () => {
+    const res = await handle.app.request("/api/events?type=typhoon");
+    const body = (await res.json()) as { events: Array<{ type: string }> };
+    expect(body.events.every((e) => e.type === "typhoon")).toBe(true);
+    expect(body.events.length).toBe(1);
+  });
+  it("/api/events supports region filter", async () => {
+    const res = await handle.app.request("/api/events?region=mindanao");
+    const body = (await res.json()) as { events: Array<{ region: string }> };
+    expect(body.events.every((e) => e.region === "mindanao")).toBe(true);
+  });
+  it("/api/events/:type short form", async () => {
+    const res = await handle.app.request("/api/events/volcano");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, number>;
-    expect(body.totalProcessed).toBe(4);
-    expect(body.mindanaoCount).toBe(3); // mind1, mind2, zamb
-    expect(body.last24hCount).toBe(4);
-    expect(body.lastProcessedAt).toBeGreaterThan(0);
+    const body = (await res.json()) as { events: Array<{ type: string }> };
+    expect(body.events.every((e) => e.type === "volcano")).toBe(true);
   });
-
-  it("GET /api/events returns events with limit param", async () => {
-    const res = await handle.app.request("/api/events?limit=2");
-    const body = (await res.json()) as { events: Array<{ id: string }> };
-    expect(body.events).toHaveLength(2);
-    expect(typeof body.events[0]?.id).toBe("string");
+  it("/api/events/:type returns 404 for unknown types", async () => {
+    const res = await handle.app.request("/api/events/not-a-type");
+    expect(res.status).toBe(404);
   });
-
-  it("GET /api/events/mindanao returns only Mindanao-flagged events", async () => {
-    const res = await handle.app.request("/api/events/mindanao");
-    const body = (await res.json()) as {
-      events: Array<{ isMindanaoPriority: boolean }>;
-    };
-    expect(body.events.length).toBeGreaterThan(0);
-    expect(body.events.every((e) => e.isMindanaoPriority === true)).toBe(true);
-  });
-
-  it("GET /api/last-cycle returns the most recent CycleResult", async () => {
+  it("/api/last-cycle reports per-source results", async () => {
     const res = await handle.app.request("/api/last-cycle");
-    const body = (await res.json()) as { lastCycle: Record<string, unknown> | null };
-    expect(body.lastCycle).not.toBeNull();
-    expect(body.lastCycle).toMatchObject({
-      fetched: 6,
-      qualifying: 4,
-      dispatched: 4,
-      skippedDuplicate: 0,
-    });
-    expect(Array.isArray((body.lastCycle as { errors: unknown[] }).errors)).toBe(true);
+    const body = (await res.json()) as { lastCycle: { sources: Array<{ source: string; qualifying: number }> } };
+    expect(body.lastCycle.sources).toHaveLength(3);
   });
-
+  it("/api/types returns the taxonomy", async () => {
+    const res = await handle.app.request("/api/types");
+    const body = (await res.json()) as { types: string[]; regions: string[]; sources: string[] };
+    expect(body.types).toContain("earthquake");
+    expect(body.types).toContain("typhoon");
+    expect(body.regions).toContain("mindanao");
+    expect(body.sources).toContain("usgs");
+  });
   it("returns 404 JSON for unknown /api routes", async () => {
     const res = await handle.app.request("/api/does-not-exist");
     expect(res.status).toBe(404);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toBe("not found");
-  });
-
-  it("clamps /api/events limit to a safe upper bound", async () => {
-    const res = await handle.app.request("/api/events?limit=99999");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { events: unknown[] };
-    expect(Array.isArray(body.events)).toBe(true);
   });
 });

@@ -1,17 +1,14 @@
 /**
- * Read-only HTTP API for the Calamity dashboard.
+ * Read-only HTTP API for the PHILMON dashboard.
  *
- * Endpoints (all JSON unless noted):
- *   GET  /api/health              service liveness + uptime + last cycle ts
- *   GET  /api/stats               aggregate counts (total, mindanao, last 24h)
- *   GET  /api/events?limit=N      recent events (newest first)
- *   GET  /api/events/mindanao     recent Mindanao-priority events only
- *   GET  /api/last-cycle          most recent CycleResult
- *   GET  /*                       static files from PUBLIC_DIR (dashboard)
- *
- * Implemented with Hono — minimal, ESM-native, runs on @hono/node-server.
- * Binding happens in start(); tests can use the in-process `app.request()`
- * without ever opening a real port.
+ * Endpoints:
+ *   GET /api/health              uptime, last-cycle timestamp, source health
+ *   GET /api/stats               aggregate counts (by type / region / source / severity)
+ *   GET /api/events              recent events (filterable: type, region, source)
+ *   GET /api/events/:type        recent events of a single type
+ *   GET /api/sources             registered sources + their display names
+ *   GET /api/last-cycle          most recent CycleResult with per-source breakdown
+ *   GET /*                       static dashboard
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -20,11 +17,22 @@ import { Hono, type Context } from "hono";
 import { serve, type ServerType } from "@hono/node-server";
 
 import type { DedupeStore } from "./dedupeStore.js";
-import type { CalamityService, LastCycle } from "./calamityService.js";
+import type { CalamityService } from "./calamityService.js";
+import type { CalamitySource } from "./sources/base.js";
+import {
+  ALL_CALAMITY_TYPES,
+  ALL_REGIONS,
+  ALL_SOURCE_IDS,
+  isCalamityType,
+  type CalamityType,
+  type Region,
+  type SourceId,
+} from "./types.js";
 
 export interface ApiServerOptions {
   dedupe: DedupeStore;
   service: CalamityService;
+  sources: ReadonlyArray<CalamitySource>;
   publicDir: string;
   port: number;
 }
@@ -65,7 +73,7 @@ function notFound(c: Context): Response {
 }
 
 export function createApiServer(options: ApiServerOptions): ApiServerHandle {
-  const { dedupe, service, publicDir, port } = options;
+  const { dedupe, service, sources, publicDir, port } = options;
   const app = new Hono();
 
   // ---- JSON API ----
@@ -74,11 +82,9 @@ export function createApiServer(options: ApiServerOptions): ApiServerHandle {
     return c.json({
       status: "ok",
       uptimeMs: Math.round(process.uptime() * 1000),
-      startedAt: new Date(
-        Date.now() - Math.round(process.uptime() * 1000),
-      ).toISOString(),
-      lastCycleAt:
-        last !== undefined ? new Date(last.finishedAt).toISOString() : null,
+      startedAt: new Date(Date.now() - Math.round(process.uptime() * 1000)).toISOString(),
+      lastCycleAt: last !== undefined ? new Date(last.finishedAt).toISOString() : null,
+      sourceCount: sources.length,
     });
   });
 
@@ -86,50 +92,68 @@ export function createApiServer(options: ApiServerOptions): ApiServerHandle {
     return c.json(dedupe.stats());
   });
 
-  app.get("/api/events", (c) => {
-    const limit = clampLimit(c.req.query("limit"), 50);
-    return c.json({ events: dedupe.recentEvents(limit) });
+  app.get("/api/sources", (c) => {
+    return c.json({
+      sources: sources.map((s) => ({
+        id: s.id,
+        displayName: s.displayName,
+        description: s.description,
+      })),
+    });
   });
 
-  app.get("/api/events/mindanao", (c) => {
+  app.get("/api/events", (c) => {
     const limit = clampLimit(c.req.query("limit"), 50);
-    return c.json({ events: dedupe.mindanaoEvents(limit) });
+    const typeRaw = c.req.query("type");
+    const regionRaw = c.req.query("region");
+    const sourceRaw = c.req.query("source");
+    const filter: Parameters<DedupeStore["recentEvents"]>[1] = {};
+    if (typeRaw && isCalamityType(typeRaw)) filter.type = typeRaw as CalamityType;
+    if (regionRaw && (ALL_REGIONS as ReadonlyArray<string>).includes(regionRaw)) filter.region = regionRaw as Region;
+    if (sourceRaw && (ALL_SOURCE_IDS as ReadonlyArray<string>).includes(sourceRaw)) filter.source = sourceRaw as SourceId;
+    const rows = dedupe.recentEvents(limit, filter);
+    return c.json({ events: rows, filter: filter });
+  });
+
+  // Per-type shortcut.
+  app.get("/api/events/:type", (c) => {
+    const type = c.req.param("type");
+    if (!isCalamityType(type)) return notFound(c);
+    const limit = clampLimit(c.req.query("limit"), 50);
+    const rows = dedupe.recentEvents(limit, { type: type as CalamityType });
+    return c.json({ events: rows, type });
   });
 
   app.get("/api/last-cycle", (c) => {
-    const last: LastCycle | undefined = service.getLastCycle();
-    if (last === undefined) {
-      return c.json({ lastCycle: null });
-    }
+    const last = service.getLastCycle();
+    if (last === undefined) return c.json({ lastCycle: null });
     return c.json({
       lastCycle: {
+        ...last,
         startedAt: new Date(last.startedAt).toISOString(),
         finishedAt: new Date(last.finishedAt).toISOString(),
-        durationMs: last.finishedAt - last.startedAt,
-        ...last.result,
       },
     });
   });
 
-  // ---- Static file serving for the dashboard ----
+  app.get("/api/types", (c) => {
+    return c.json({ types: ALL_CALAMITY_TYPES, regions: ALL_REGIONS, sources: ALL_SOURCE_IDS });
+  });
+
+  // ---- Static dashboard ----
   const root = resolve(publicDir);
 
   app.get("/", (c) => serveFile(c, join(root, "index.html")));
 
   app.get("*", (c) => {
     const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
-    // Defend against path traversal.
     const candidate = resolve(root, "." + reqPath);
-    if (!candidate.startsWith(root + "/") && candidate !== root) {
-      return notFound(c);
-    }
+    if (!candidate.startsWith(root + "/") && candidate !== root) return notFound(c);
     return serveFile(c, candidate);
   });
 
   app.notFound((c) => {
-    if (c.req.path.startsWith("/api/")) {
-      return c.json({ error: "not found" }, 404);
-    }
+    if (c.req.path.startsWith("/api/")) return c.json({ error: "not found" }, 404);
     return notFound(c);
   });
 
@@ -148,7 +172,6 @@ export function createApiServer(options: ApiServerOptions): ApiServerHandle {
   }
 
   let server: ServerType | undefined;
-
   return {
     app,
     start: () =>
@@ -165,14 +188,10 @@ export function createApiServer(options: ApiServerOptions): ApiServerHandle {
       }),
     stop: () =>
       new Promise<void>((resolveStop, rejectStop) => {
-        if (server === undefined) {
-          resolveStop();
-          return;
-        }
+        if (server === undefined) { resolveStop(); return; }
         server.close((err) => {
           server = undefined;
-          if (err !== undefined) rejectStop(err);
-          else resolveStop();
+          if (err !== undefined) rejectStop(err); else resolveStop();
         });
       }),
   };

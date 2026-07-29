@@ -1,23 +1,127 @@
 /**
- * Shared type definitions for the Calamity Notifier service.
+ * Shared type definitions for the PHILMON calamity aggregator.
  *
- * These types model the USGS GeoJSON feed v1.0 schema and the internal
- * normalized event format used by the rest of the service.
+ * PHILMON is a multi-source, multi-type, multi-region monitoring platform.
+ * The Telegram "Calamity Notifier" is one feature among many. This file
+ * defines the union of types that flow through the system.
  */
 
-// ---------- USGS GeoJSON schema (subset) ----------
+// ---------- Calamity taxonomy ----------
 
-export interface USGSFeatureCollection {
-  type: "FeatureCollection";
-  metadata: {
-    generated: number;
-    url: string;
-    title: string;
-    api: string;
-    count: number;
-  };
-  features: USGSFeature[];
+export type CalamityType =
+  | "earthquake"
+  | "typhoon"
+  | "volcano"
+  | "fire"
+  | "flood"
+  | "tsunami"
+  | "landslide"
+  | "storm"
+  | "other";
+
+export const ALL_CALAMITY_TYPES: ReadonlyArray<CalamityType> = [
+  "earthquake",
+  "typhoon",
+  "volcano",
+  "fire",
+  "flood",
+  "tsunami",
+  "landslide",
+  "storm",
+  "other",
+];
+
+export function isCalamityType(value: string): value is CalamityType {
+  return (ALL_CALAMITY_TYPES as ReadonlyArray<string>).includes(value);
 }
+
+export type Region =
+  | "mindanao"
+  | "philippines"
+  | "asia"
+  | "global";
+
+export const ALL_REGIONS: ReadonlyArray<Region> = [
+  "mindanao",
+  "philippines",
+  "asia",
+  "global",
+];
+
+export type Severity =
+  | "info"
+  | "advisory"
+  | "warning"
+  | "critical"
+  | "catastrophic";
+
+export const ALL_SEVERITIES: ReadonlyArray<Severity> = [
+  "info",
+  "advisory",
+  "warning",
+  "critical",
+  "catastrophic",
+];
+
+export function severityRank(s: Severity): number {
+  switch (s) {
+    case "info":         return 0;
+    case "advisory":     return 1;
+    case "warning":      return 2;
+    case "critical":     return 3;
+    case "catastrophic": return 4;
+  }
+}
+
+// ---------- Source taxonomy ----------
+
+export type SourceId =
+  | "usgs"
+  | "phivolcs"
+  | "pagasa"
+  | "reliefweb";
+
+export const ALL_SOURCE_IDS: ReadonlyArray<SourceId> = [
+  "usgs",
+  "phivolcs",
+  "pagasa",
+  "reliefweb",
+];
+
+// ---------- Internal normalized CalamityEvent ----------
+
+export interface CalamityEvent {
+  /** Stable per-source id (USGS id, PHIVOLCS event id, PAGASA bulletin id, etc.). */
+  id: string;
+  source: SourceId;
+  type: CalamityType;
+  severity: Severity;
+  /** Short headline suitable for Telegram + dashboard table. */
+  title: string;
+  /** Longer, more detailed description. */
+  description: string;
+  /** Optional geographic coordinates (degrees). */
+  latitude: number | null;
+  longitude: number | null;
+  /** Magnitude (for earthquakes) or wind speed km/h (for typhoons) or generic "size" indicator. */
+  magnitude: number | null;
+  /** Magnitude unit, e.g. "M", "km/h", "ha". Null if not applicable. */
+  magnitudeUnit: string | null;
+  /** Depth (km) for earthquakes; null otherwise. */
+  depth: number | null;
+  /** Region classification. */
+  region: Region;
+  /** Event epoch time in ms. */
+  occurredAt: number;
+  /** Ingestion time (when PHILMON stored it). May differ from occurredAt for advisories. */
+  ingestedAt: number;
+  /** Canonical external URL. */
+  url: string;
+  /** Optional structured payload for type-specific rendering. */
+  attributes: Record<string, string | number | boolean | null>;
+}
+
+// ---------- Per-type normalized types ----------
 
 export interface USGSFeature {
   type: "Feature";
@@ -44,34 +148,22 @@ export interface USGSProperties {
 
 export interface USGSGeometry {
   type: "Point";
-  // GeoJSON spec: coordinates are [longitude, latitude, depth(km)]
   coordinates: [number, number, number?];
 }
 
-// ---------- Internal normalized types ----------
-
-export interface NormalizedEvent {
-  /** USGS event id (used as the dedup primary key). */
-  id: string;
-  /** Earthquake magnitude. */
-  magnitude: number;
-  /** Human-readable place description from USGS. */
-  place: string;
-  /** Event epoch time in ms. */
-  time: number;
-  /** Latitude in decimal degrees. */
-  latitude: number;
-  /** Longitude in decimal degrees. */
-  longitude: number;
-  /** Depth in km. */
-  depth: number;
-  /** USGS detail URL. */
-  url: string;
-  /** Whether this event triggered the Mindanao priority header. */
-  isMindanaoPriority: boolean;
+export interface USGSFeatureCollection {
+  type: "FeatureCollection";
+  metadata: {
+    generated: number;
+    url: string;
+    title: string;
+    api: string;
+    count: number;
+  };
+  features: USGSFeature[];
 }
 
-// ---------- Result types ----------
+// ---------- Cycle + dispatch result types ----------
 
 export interface DispatchResult {
   chatId: string;
@@ -79,11 +171,27 @@ export interface DispatchResult {
   error?: string;
 }
 
-export interface CycleResult {
+export interface SourceCycleResult {
+  source: SourceId;
   fetched: number;
   qualifying: number;
   dispatched: number;
   skippedDuplicate: number;
   rejectedByAllowlist: number;
   errors: string[];
+  durationMs: number;
+}
+
+export interface CycleResult {
+  startedAt: number;
+  finishedAt: number;
+  sources: SourceCycleResult[];
+  totals: {
+    fetched: number;
+    qualifying: number;
+    dispatched: number;
+    skippedDuplicate: number;
+    rejectedByAllowlist: number;
+    errors: number;
+  };
 }

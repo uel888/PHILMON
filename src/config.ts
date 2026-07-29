@@ -1,8 +1,5 @@
 /**
  * Environment configuration loader with strict validation.
- *
- * Loads variables via dotenv and produces a frozen `AppConfig` object.
- * Fails fast at startup if any required variable is missing or invalid.
  */
 
 import { config as loadDotenv } from "dotenv";
@@ -14,6 +11,10 @@ export interface AppConfig {
   readonly allowlistChatIds: ReadonlySet<string>;
   readonly dbPath: string;
   readonly usgsFeedUrl: string;
+  readonly pagasaFeedUrl: string;
+  readonly gdacsFeedUrl: string;
+  readonly gdacsCountries: ReadonlyArray<string>;
+  readonly gdacsLimit: number;
   readonly pollIntervalMs: number;
   readonly minMagnitude: number;
   readonly fetchTimeoutMs: number;
@@ -67,23 +68,20 @@ function parsePositiveFloat(name: string, raw: string): number {
 }
 
 function parseAllowlist(raw: string): ReadonlySet<string> {
-  const ids = raw
-    .split(",")
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0);
+  const ids = raw.split(",").map((id) => id.trim()).filter((id) => id.length > 0);
   if (ids.length === 0) {
-    throw new ConfigError(
-      "ALLOWLIST_CHAT_IDS resolved to an empty list; refusing to start with zero permitted recipients",
-    );
+    throw new ConfigError("ALLOWLIST_CHAT_IDS resolved to an empty list");
   }
   for (const id of ids) {
     if (!/^-?\d+$/.test(id)) {
-      throw new ConfigError(
-        `ALLOWLIST_CHAT_IDS contains invalid Telegram chat id "${id}" (must be integer)`,
-      );
+      throw new ConfigError(`ALLOWLIST_CHAT_IDS contains invalid chat id "${id}"`);
     }
   }
   return new Set(ids);
+}
+
+function parseCsv(raw: string): ReadonlyArray<string> {
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 export function loadConfig(): AppConfig {
@@ -91,22 +89,18 @@ export function loadConfig(): AppConfig {
   const allowlistRaw = requireEnv("ALLOWLIST_CHAT_IDS");
   const allowlistChatIds = parseAllowlist(allowlistRaw);
   const dbPath = optionalEnv("CALAMITY_DB_PATH", "./data/calamity.db");
-  const usgsFeedUrl = optionalEnv(
-    "USGS_FEED_URL",
-    "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson",
+  const usgsFeedUrl = optionalEnv("USGS_FEED_URL", "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson");
+  const pagasaFeedUrl = optionalEnv("PAGASA_FEED_URL", "https://www.pagasa.dost.gov.ph/climate/tropical-cyclone-information?format=feed&type=rss");
+  const gdacsFeedUrl = optionalEnv("GDACS_FEED_URL", "https://www.gdacs.org/xml/rss.xml");
+  const gdacsCountriesRaw = optionalEnv(
+    "GDACS_COUNTRIES",
+    "philippines,indonesia,japan,taiwan,vietnam,malaysia,myanmar,thailand,china,brunei,papua new guinea",
   );
-  const pollIntervalMs = parsePositiveInt(
-    "POLL_INTERVAL_MS",
-    optionalEnv("POLL_INTERVAL_MS", "180000"),
-  );
-  const minMagnitude = parsePositiveFloat(
-    "MIN_MAGNITUDE",
-    optionalEnv("MIN_MAGNITUDE", "5.0"),
-  );
-  const fetchTimeoutMs = parsePositiveInt(
-    "FETCH_TIMEOUT_MS",
-    optionalEnv("FETCH_TIMEOUT_MS", "15000"),
-  );
+  const gdacsCountries = parseCsv(gdacsCountriesRaw);
+  const gdacsLimit = parsePositiveInt("GDACS_LIMIT", optionalEnv("GDACS_LIMIT", "100"));
+  const pollIntervalMs = parsePositiveInt("POLL_INTERVAL_MS", optionalEnv("POLL_INTERVAL_MS", "180000"));
+  const minMagnitude = parsePositiveFloat("MIN_MAGNITUDE", optionalEnv("MIN_MAGNITUDE", "5.0"));
+  const fetchTimeoutMs = parsePositiveInt("FETCH_TIMEOUT_MS", optionalEnv("FETCH_TIMEOUT_MS", "25000"));
   const port = parsePort("PORT", optionalEnv("PORT", "3000"));
   const publicDir = optionalEnv("PUBLIC_DIR", "./public");
   const debug = optionalEnv("DEBUG", "false").toLowerCase() === "true";
@@ -116,6 +110,10 @@ export function loadConfig(): AppConfig {
     allowlistChatIds,
     dbPath,
     usgsFeedUrl,
+    pagasaFeedUrl,
+    gdacsFeedUrl,
+    gdacsCountries,
+    gdacsLimit,
     pollIntervalMs,
     minMagnitude,
     fetchTimeoutMs,

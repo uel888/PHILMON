@@ -1,33 +1,39 @@
 "use strict";
 
 const REFRESH_MS = 15_000;
-const REFRESH_TIMEOUT_MS = 8_000;
-
-const els = {
-  statusDot: document.getElementById("statusDot"),
-  statusText: document.getElementById("statusText"),
-  mTotal: document.getElementById("m-total"),
-  mMindanao: document.getElementById("m-mindanao"),
-  m24h: document.getElementById("m-24h"),
-  mLast: document.getElementById("m-last"),
-  mLastDetail: document.getElementById("m-last-detail"),
-  mindanaoBadge: document.getElementById("mindanaoBadge"),
-  eventsBody: document.getElementById("eventsBody"),
-  cFetched: document.getElementById("c-fetched"),
-  cQualifying: document.getElementById("c-qualifying"),
-  cDispatched: document.getElementById("c-dispatched"),
-  cDedup: document.getElementById("c-dedup"),
-  cRejected: document.getElementById("c-rejected"),
-  cErrors: document.getElementById("c-errors"),
-  cDuration: document.getElementById("c-duration"),
-  cFinished: document.getElementById("c-finished"),
-  errorsBox: document.getElementById("errorsBox"),
-  errorsList: document.getElementById("errorsList"),
-  tabs: document.querySelectorAll(".tab"),
+const REFRESH_TIMEOUT_MS = 9_000;
+const TYPE_EMOJI = {
+  earthquake: "🌍", typhoon: "🌀", volcano: "🌋", fire: "🔥",
+  flood: "🌊", tsunami: "🌊", landslide: "⛰️", storm: "⛈️", other: "⚠️",
 };
 
-let activeTab = "all";
-let inflight = false;
+const els = {
+  statusDot:        document.getElementById("statusDot"),
+  statusText:       document.getElementById("statusText"),
+  heroTotal:        document.getElementById("hero-total"),
+  heroMindanao:     document.getElementById("hero-mindanao"),
+  heroPhilippines:  document.getElementById("hero-philippines"),
+  heroAsia:         document.getElementById("hero-asia"),
+  eventsBody:       document.getElementById("eventsBody"),
+  eventsTitle:      document.getElementById("events-title"),
+  eventsSub:        document.getElementById("events-sub"),
+  sourcesGrid:      document.getElementById("sourcesGrid"),
+  cycleGrid:        document.getElementById("cycleGrid"),
+  cycleSub:         document.getElementById("cycleSub"),
+  errorsBox:        document.getElementById("errorsBox"),
+  errorsList:       document.getElementById("errorsList"),
+  chipsRegion:      document.querySelectorAll("[data-filter-region]"),
+  chipsType:        document.querySelectorAll("[data-filter-type]"),
+  typeCards:        document.querySelectorAll(".type-card"),
+};
+
+let state = {
+  filterRegion: "all",
+  filterType: "all",
+  sources: [],
+  lastEvents: [],
+  inflight: false,
+};
 
 function escapeHtml(value) {
   if (value === null || value === undefined) return "";
@@ -53,15 +59,21 @@ function formatRelative(ms) {
   return `${day}d ago`;
 }
 
-function formatCoord(lat, lng) {
-  return `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
-}
-
-function magClass(m) {
-  if (m >= 7) return "mag mag-major";
-  if (m >= 6) return "mag mag-strong";
-  if (m >= 5.5) return "mag mag-moderate";
-  return "mag mag-light";
+function magClass(m, unit) {
+  if (m === null || m === undefined) return "mag-pill muted";
+  if (unit === "km/h") {
+    if (m >= 185) return "mag-pill cat";
+    if (m >= 118) return "mag-pill hi";
+    if (m >= 89)  return "mag-pill mid";
+    if (m >= 62)  return "mag-pill lo";
+    return "mag-pill info";
+  }
+  // Magnitude (M)
+  if (m >= 8) return "mag-pill cat";
+  if (m >= 7) return "mag-pill hi";
+  if (m >= 6) return "mag-pill mid";
+  if (m >= 5.5) return "mag-pill lo";
+  return "mag-pill info";
 }
 
 async function fetchJson(url, signal) {
@@ -75,132 +87,185 @@ function setStatus(state, text) {
   els.statusText.textContent = text;
 }
 
-function renderStats(stats) {
-  els.mTotal.textContent = stats.totalProcessed.toLocaleString();
-  els.mMindanao.textContent = stats.mindanaoCount.toLocaleString();
-  els.m24h.textContent = stats.last24hCount.toLocaleString();
-  els.mLast.textContent = stats.lastProcessedAt
-    ? formatRelative(stats.lastProcessedAt)
-    : "never";
-  els.mLastDetail.textContent = stats.lastProcessedAt
-    ? new Date(stats.lastProcessedAt).toISOString()
-    : "awaiting first poll";
+function renderStats(s) {
+  els.heroTotal.textContent       = (s.totalProcessed || 0).toLocaleString();
+  els.heroMindanao.textContent    = (s.byRegion?.mindanao    || 0).toLocaleString();
+  els.heroPhilippines.textContent = (s.byRegion?.philippines || 0).toLocaleString();
+  els.heroAsia.textContent        = (s.byRegion?.asia        || 0).toLocaleString();
+  const map = {
+    earthquake: "t-earthquake", typhoon: "t-typhoon", volcano: "t-volcano",
+    fire: "t-fire", flood: "t-flood", tsunami: "t-flood",
+    landslide: "t-other", storm: "t-other", other: "t-other",
+  };
+  for (const [type, id] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = (s.byType?.[type] || 0).toLocaleString();
+  }
 }
 
-function renderLastCycle(payload) {
+function renderSources(sources) {
+  if (!sources || sources.length === 0) {
+    els.sourcesGrid.innerHTML = '<p class="hint">No sources registered.</p>';
+    return;
+  }
+  const html = sources.map((s) => `
+    <div class="source-card">
+      <h4><span class="ok-dot"></span>${escapeHtml(s.displayName)}</h4>
+      <p>${escapeHtml(s.description)}</p>
+      <div class="counts">
+        <span>id: <strong class="mono">${escapeHtml(s.id)}</strong></span>
+      </div>
+    </div>
+  `).join("");
+  els.sourcesGrid.innerHTML = html;
+}
+
+function renderEvents(events) {
+  if (!Array.isArray(events) || events.length === 0) {
+    els.eventsBody.innerHTML =
+      '<tr><td colspan="7" class="empty">No events match the current filters yet.</td></tr>';
+    return;
+  }
+  const rows = events.map((ev) => {
+    const sev = ev.severity || "advisory";
+    const type = ev.type || "other";
+    const region = ev.region || "global";
+    const emoji = TYPE_EMOJI[type] || "⚠️";
+    const mag = ev.magnitude;
+    const magUnit = ev.magnitudeUnit || "";
+    const magText = mag === null || mag === undefined
+      ? '<span class="mag-pill muted">—</span>'
+      : `<span class="${magClass(mag, magUnit)}">${escapeHtml(magUnit)}${(+mag).toFixed(1)}</span>`;
+    const when = ev.occurredAt ? new Date(ev.occurredAt).toISOString().replace("T", " ").slice(0, 19) + "Z" : "—";
+    const title = ev.url
+      ? `<a href="${escapeHtml(ev.url)}" target="_blank" rel="noopener">${escapeHtml(ev.title)}</a>`
+      : escapeHtml(ev.title);
+    const desc = ev.description && ev.description !== ev.title
+      ? `<span class="desc">${escapeHtml(ev.description.slice(0, 220))}${ev.description.length > 220 ? "…" : ""}</span>`
+      : "";
+    return `
+      <tr>
+        <td><span class="sev-pill sev-${escapeHtml(sev)}">${escapeHtml(sev)}</span></td>
+        <td><span class="type-pill">${emoji} ${escapeHtml(type)}</span></td>
+        <td><span class="region-pill region-${escapeHtml(region)}">${escapeHtml(region)}</span></td>
+        <td>${magText}</td>
+        <td class="event-title">${title}${desc}</td>
+        <td><span class="mono">${escapeHtml(when)}</span></td>
+        <td><span class="source-tag">${escapeHtml(ev.source)}</span></td>
+      </tr>
+    `;
+  }).join("");
+  els.eventsBody.innerHTML = rows;
+}
+
+function renderCycle(payload) {
   const c = payload?.lastCycle;
   if (!c) {
-    els.cFetched.textContent = "—";
-    els.cQualifying.textContent = "—";
-    els.cDispatched.textContent = "—";
-    els.cDedup.textContent = "—";
-    els.cRejected.textContent = "—";
-    els.cErrors.textContent = "—";
-    els.cDuration.textContent = "—";
-    els.cFinished.textContent = "—";
+    els.cycleGrid.innerHTML = '<p class="hint">Awaiting first cycle.</p>';
+    els.cycleSub.textContent = "—";
     els.errorsBox.hidden = true;
     return;
   }
-  els.cFetched.textContent = c.fetched;
-  els.cQualifying.textContent = c.qualifying;
-  els.cDispatched.textContent = c.dispatched;
-  els.cDedup.textContent = c.skippedDuplicate;
-  els.cRejected.textContent = c.rejectedByAllowlist;
-  els.cErrors.textContent = c.errors.length;
-  els.cDuration.textContent = `${c.durationMs} ms`;
-  els.cFinished.textContent = new Date(c.finishedAt).toISOString();
-  if (Array.isArray(c.errors) && c.errors.length > 0) {
-    els.errorsList.textContent = c.errors.join("\n");
+  els.cycleSub.textContent = `${new Date(c.finishedAt).toISOString()} · ${c.durationMs} ms`;
+  const totals = c.totals || {};
+  const cards = [
+    { k: "Fetched",     v: totals.fetched ?? 0 },
+    { k: "Qualifying",  v: totals.qualifying ?? 0 },
+    { k: "Dispatched",  v: totals.dispatched ?? 0 },
+    { k: "Dedup hits",  v: totals.skippedDuplicate ?? 0 },
+    { k: "Rejected",    v: totals.rejectedByAllowlist ?? 0 },
+    { k: "Errors",      v: totals.errors ?? 0 },
+  ];
+  const sourceCards = (c.sources || []).map((s) => {
+    const errs = (s.errors || []).length;
+    return { k: `${s.source}`, v: `${s.qualifying} ✓ · ${errs} ✗` };
+  });
+  els.cycleGrid.innerHTML = cards.concat(sourceCards).map((c) => `
+    <div class="kv"><span class="k">${escapeHtml(c.k)}</span><span class="v">${escapeHtml(c.v)}</span></div>
+  `).join("");
+  const allErrors = (c.sources || []).flatMap((s) =>
+    (s.errors || []).map((e) => `[${s.source}] ${e}`),
+  );
+  if (allErrors.length > 0) {
+    els.errorsList.textContent = allErrors.join("\n");
     els.errorsBox.hidden = false;
   } else {
     els.errorsBox.hidden = true;
   }
 }
 
-function renderEvents(events) {
-  if (!Array.isArray(events) || events.length === 0) {
-    els.eventsBody.innerHTML =
-      '<tr><td colspan="6" class="empty">No qualifying events recorded yet. M≥5.0 earthquakes will appear here after the next cycle.</td></tr>';
-    return;
-  }
-  const html = events
-    .map((ev) => {
-      const priority = ev.isMindanaoPriority
-        ? '<span class="priority-badge">🚨 Mindanao</span>'
-        : "";
-      const rowCls = ev.isMindanaoPriority ? "row-priority" : "";
-      const processed = new Date(ev.processedAt).toISOString().replace("T", " ").replace(".000Z", "Z");
-      const link = ev.url
-        ? `<a href="${escapeHtml(ev.url)}" target="_blank" rel="noopener">USGS ↗</a>`
-        : "";
-      return `
-        <tr class="${rowCls}">
-          <td><span class="${magClass(ev.magnitude)}">M${ev.magnitude.toFixed(1)}</span></td>
-          <td>${escapeHtml(ev.place)}${priority ? " " + priority : ""}</td>
-          <td>${ev.depth.toFixed(1)} km</td>
-          <td>${formatCoord(ev.latitude, ev.longitude)}</td>
-          <td>${escapeHtml(processed)}</td>
-          <td>${link}</td>
-        </tr>
-      `;
-    })
-    .join("");
-  els.eventsBody.innerHTML = html;
-}
-
 async function refresh() {
-  if (inflight) return;
-  inflight = true;
+  if (state.inflight) return;
+  state.inflight = true;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REFRESH_TIMEOUT_MS);
-
   try {
-    const [stats, events, mindanaoEvents, lastCycle, mindanaoOnly] = await Promise.all([
+    const eventsQ = state.filterType === "all"
+      ? "/api/events?limit=200"
+      : `/api/events?type=${encodeURIComponent(state.filterType)}&limit=200`;
+    const [stats, sources, events, lastCycle, health] = await Promise.all([
       fetchJson("/api/stats", ctrl.signal),
-      fetchJson("/api/events?limit=50", ctrl.signal),
-      fetchJson("/api/events/mindanao?limit=50", ctrl.signal),
+      fetchJson("/api/sources", ctrl.signal),
+      fetchJson(eventsQ, ctrl.signal),
       fetchJson("/api/last-cycle", ctrl.signal),
-      fetchJson("/api/events/mindanao?limit=500", ctrl.signal),
+      fetchJson("/api/health", ctrl.signal),
     ]);
 
     renderStats(stats);
-    renderLastCycle(lastCycle);
+    renderSources(sources.sources);
+    state.lastEvents = events.events || [];
 
-    const list = activeTab === "mindanao" ? mindanaoEvents.events : events.events;
-    renderEvents(list);
+    let filtered = state.lastEvents;
+    if (state.filterRegion !== "all") {
+      filtered = filtered.filter((e) => e.region === state.filterRegion);
+    }
+    renderEvents(filtered.slice(0, 50));
+    els.eventsSub.textContent = `showing ${Math.min(50, filtered.length)} of ${filtered.length} · auto-refresh 15 s · ${health.sourceCount} sources`;
 
-    els.mindanaoBadge.textContent = (mindanaoOnly.events || []).length;
+    renderCycle(lastCycle);
 
-    const hasErrors = (lastCycle?.lastCycle?.errors?.length ?? 0) > 0;
-    const tooLongAgo =
-      lastCycle?.lastCycle &&
+    const hasErrors = (lastCycle?.lastCycle?.totals?.errors ?? 0) > 0;
+    const stale = lastCycle?.lastCycle &&
       Date.now() - new Date(lastCycle.lastCycle.finishedAt).getTime() > 10 * 60 * 1000;
     if (hasErrors) setStatus("warn", "errors in last cycle");
-    else if (tooLongAgo) setStatus("warn", "stale · no recent cycle");
+    else if (stale) setStatus("warn", "stale · no recent cycle");
     else setStatus("ok", "live · refreshing");
   } catch (err) {
     setStatus("err", `connection lost (${err.message})`);
   } finally {
     clearTimeout(timer);
-    inflight = false;
+    state.inflight = false;
   }
 }
 
-function bindTabs() {
-  els.tabs.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      els.tabs.forEach((b) => {
-        b.classList.toggle("active", b === btn);
-        b.setAttribute("aria-selected", b === btn ? "true" : "false");
-      });
-      activeTab = btn.dataset.tab || "all";
+function bindChips() {
+  els.chipsRegion.forEach((c) => {
+    c.addEventListener("click", () => {
+      state.filterRegion = c.dataset.filterRegion;
+      els.chipsRegion.forEach((b) => b.classList.toggle("active", b === c));
+      refresh();
+    });
+  });
+  els.chipsType.forEach((c) => {
+    c.addEventListener("click", () => {
+      state.filterType = c.dataset.filterType;
+      els.chipsType.forEach((b) => b.classList.toggle("active", b === c));
+      refresh();
+    });
+  });
+  els.typeCards.forEach((c) => {
+    c.addEventListener("click", () => {
+      const t = c.dataset.type;
+      if (!t) return;
+      state.filterType = t;
+      els.chipsType.forEach((b) => b.classList.toggle("active", b.dataset.filterType === t));
       refresh();
     });
   });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  bindTabs();
+  bindChips();
   refresh();
   setInterval(refresh, REFRESH_MS);
 });

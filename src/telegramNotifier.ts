@@ -1,29 +1,26 @@
 /**
- * Telegram Bot API wrapper with an explicit allowlist gate.
+ * Telegram Bot API wrapper with fail-closed allowlist.
+ *
+ * Per-type formatting: each CalamityType has its own emoji + format so
+ * alerts are immediately recognizable in the chat:
+ *   🌍 earthquake   (with M-magnitude and depth)
+ *   🌀 typhoon      (with category + max wind)
+ *   🌋 volcano      (with alert level)
+ *   🔥 fire         (with area burned)
+ *   🌊 flood/tsunami/landslide/storm
  *
  * SECURITY MODEL:
- *   1. The notifier is constructed with an immutable allowlist
- *      (a `ReadonlySet<string>` of chat IDs).
- *   2. Any `sendMessage` call MUST target a chat id that is present
- *      in the allowlist. If the id is missing, the call is rejected
- *      locally WITHOUT contacting Telegram — fail-closed.
- *   3. Network/HTTP failures are surfaced as `ok: false` results
- *      so the orchestrator can decide on retries.
- *
- * Format:
- *   - All alerts use HTML parse mode.
- *   - Mindanao-priority events are prefixed with the required
- *     "🚨 [MINDANAO PRIORITY]" header.
+ *   1. Allowlist is immutable after construction.
+ *   2. sendAlert rejects any chat id not in the allowlist BEFORE any HTTP call.
+ *   3. broadcast fans out to all allowlisted ids; per-chat failures are captured.
  */
 
-import type { DispatchResult, NormalizedEvent } from "./types.js";
+import type { CalamityEvent, CalamityType, DispatchResult } from "./types.js";
 
 export interface TelegramNotifierOptions {
   botToken: string;
   allowlist: ReadonlySet<string>;
-  /** Override for tests; defaults to global `fetch`. */
   fetchImpl?: typeof fetch;
-  /** Base URL for the Telegram Bot API. Override for tests. */
   apiBaseUrl?: string;
 }
 
@@ -36,6 +33,30 @@ export class AllowlistRejectionError extends Error {
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
 
+const TYPE_EMOJI: Record<CalamityType, string> = {
+  earthquake: "🌍",
+  typhoon: "🌀",
+  volcano: "🌋",
+  fire: "🔥",
+  flood: "🌊",
+  tsunami: "🌊",
+  landslide: "⛰️",
+  storm: "⛈️",
+  other: "⚠️",
+};
+
+const TYPE_LABEL: Record<CalamityType, string> = {
+  earthquake: "Earthquake",
+  typhoon: "Tropical Cyclone",
+  volcano: "Volcanic Activity",
+  fire: "Fire",
+  flood: "Flood",
+  tsunami: "Tsunami",
+  landslide: "Landslide",
+  storm: "Severe Storm",
+  other: "Calamity",
+};
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -44,21 +65,63 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function formatAlert(event: NormalizedEvent): string {
-  const mindanaoHeader = event.isMindanaoPriority
-    ? "🚨 <b>[MINDANAO PRIORITY]</b>\n"
-    : "";
-  const timeIso = new Date(event.time).toISOString();
-  const depthLine = `Depth: <b>${event.depth.toFixed(1)} km</b>`;
-  const urlLine = event.url ? `\n<a href="${escapeHtml(event.url)}">USGS event page</a>` : "";
+/**
+ * Format a CalamityEvent for Telegram. Mindanao-priority events prepend
+ * "🚨 [MINDANAO PRIORITY]". Different calamity types render with their
+ * type-specific field set.
+ */
+export function formatAlert(event: CalamityEvent): string {
+  const emoji = TYPE_EMOJI[event.type] ?? "⚠️";
+  const label = TYPE_LABEL[event.type] ?? "Calamity";
+  const mindanaoHeader =
+    event.region === "mindanao"
+      ? "🚨 <b>[MINDANAO PRIORITY]</b>\n"
+      : event.region === "philippines"
+        ? "🇵🇭 <b>[PHILIPPINES]</b>\n"
+        : "";
+
+  const sev = `<i>${escapeHtml(event.severity.toUpperCase())}</i>`;
+
+  let magnitudeLine = "";
+  if (event.magnitude !== null && event.magnitudeUnit !== null) {
+    magnitudeLine = `<b>${event.magnitudeUnit}${event.magnitude.toFixed(1)}</b>`;
+  }
+
+  let depthLine = "";
+  if (event.depth !== null) {
+    depthLine = `Depth: <b>${event.depth.toFixed(1)} km</b>\n`;
+  }
+
+  let coordLine = "";
+  if (event.latitude !== null && event.longitude !== null) {
+    coordLine = `Coordinates: <code>${event.latitude.toFixed(3)}°N, ${event.longitude.toFixed(3)}°E</code>\n`;
+  }
+
+  const occurred = new Date(event.occurredAt).toISOString();
+  const urlLine = event.url ? `\n<a href="${escapeHtml(event.url)}">Source</a>` : "";
+
+  let extraLine = "";
+  if (event.type === "typhoon") {
+    const cat = event.attributes["category"];
+    if (typeof cat === "number") {
+      extraLine = `Category: <b>${cat}</b>\n`;
+    }
+  } else if (event.type === "volcano") {
+    const lvl = event.attributes["alertLevel"];
+    if (typeof lvl === "number") {
+      extraLine = `Alert level: <b>${lvl}</b>\n`;
+    }
+  }
+
   return (
-    `${mindanaoHeader}🌍 <b>Earthquake Alert</b>\n\n` +
-    `Magnitude: <b>M${event.magnitude.toFixed(1)}</b>\n` +
-    `Location: ${escapeHtml(event.place)}\n` +
-    `Coordinates: <code>${event.latitude.toFixed(3)}°N, ${event.longitude.toFixed(3)}°E</code>\n` +
-    `${depthLine}\n` +
-    `Time (UTC): <code>${escapeHtml(timeIso)}</code>\n` +
-    `USGS ID: <code>${escapeHtml(event.id)}</code>${urlLine}`
+    `${mindanaoHeader}${emoji} <b>${label} Alert</b>  ${sev}\n\n` +
+    (magnitudeLine ? `Magnitude: ${magnitudeLine}\n` : "") +
+    `Location: ${escapeHtml(event.title)}\n` +
+    (extraLine) +
+    coordLine +
+    depthLine +
+    `Time (UTC): <code>${escapeHtml(occurred)}</code>\n` +
+    `Source: <code>${escapeHtml(event.source)}</code>${urlLine}`
   );
 }
 
@@ -81,34 +144,20 @@ export class TelegramNotifier {
     this.apiBaseUrl = options.apiBaseUrl ?? TELEGRAM_API_BASE;
   }
 
-  /** Returns the (read-only) allowlist of permitted chat IDs. */
   getAllowedChatIds(): ReadonlySet<string> {
     return new Set(this.allowlist);
   }
 
-  /**
-   * Dispatches a formatted alert to a single chat id. The chat id is
-   * gated against the allowlist BEFORE any HTTP call is made.
-   */
-  async sendAlert(event: NormalizedEvent, chatId: string): Promise<DispatchResult> {
-    if (!this.allowlist.has(chatId)) {
-      throw new AllowlistRejectionError(chatId);
-    }
-    const text = formatAlert(event);
-    return this.sendMessage(chatId, text);
+  async sendAlert(event: CalamityEvent, chatId: string): Promise<DispatchResult> {
+    if (!this.allowlist.has(chatId)) throw new AllowlistRejectionError(chatId);
+    return this.sendMessage(chatId, formatAlert(event));
   }
 
-  /**
-   * Dispatches a formatted alert to every chat id in the allowlist.
-   * Allowlist-rejected ids short-circuit and are surfaced via the
-   * caller (this method never throws on per-chat rejection).
-   */
-  async broadcast(event: NormalizedEvent): Promise<DispatchResult[]> {
+  async broadcast(event: CalamityEvent): Promise<DispatchResult[]> {
     const results: DispatchResult[] = [];
     for (const chatId of this.allowlist) {
       try {
-        const result = await this.sendAlert(event, chatId);
-        results.push(result);
+        results.push(await this.sendAlert(event, chatId));
       } catch (err) {
         results.push({
           chatId,
