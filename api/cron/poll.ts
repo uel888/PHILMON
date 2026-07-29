@@ -1,12 +1,3 @@
-/**
- * Vercel Cron handler — runs every 3 minutes per vercel.json crons config.
- *
- * Single default export handles both GET (Vercel Cron trigger) and POST.
- * Bails gracefully in sample mode (no DB configured).
- *
- * Auth: requires `Authorization: Bearer <CRON_SECRET>`.
- */
-
 import type { CalamitySource } from "../../src/sources/base.js";
 import { USGSEarthquakesSource } from "../../src/sources/usgsEarthquakes.js";
 import { PAGASATyphoonsSource } from "../../src/sources/pagasaTyphoons.js";
@@ -17,10 +8,6 @@ import { getStore } from "../_lib/store.js";
 import { saveLastCycle } from "../_lib/state.js";
 import { hasDatabase } from "../_lib/sample-fallback.js";
 import { json } from "../_lib/respond.js";
-
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-export const maxDuration = 60;
 
 function buildSources(): CalamitySource[] {
   return [
@@ -64,15 +51,9 @@ export default async function handler(req: Request): Promise<Response> {
       headers: { "Content-Type": "application/json" },
     });
   }
-
   if (!hasDatabase()) {
-    return json({
-      ok: true,
-      mode: "sample",
-      note: "no TURSO_DATABASE_URL configured; cron is a no-op until a DB is provisioned",
-    });
+    return json({ ok: true, mode: "sample", note: "no TURSO_DATABASE_URL; cron is a no-op" });
   }
-
   const store = getStore();
   const notifier = buildNotifier();
   const sources = buildSources();
@@ -81,7 +62,6 @@ export default async function handler(req: Request): Promise<Response> {
     notifier: notifier ?? new TelegramNotifier({ botToken: "noop", allowlist: new Set() }),
     dedupe: store,
   });
-
   try {
     const cycle = await service.runOnce();
     await saveLastCycle(store as any, cycle);
@@ -95,9 +75,6 @@ export default async function handler(req: Request): Promise<Response> {
       },
     });
   } catch (err) {
-    return json({
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    }, { status: 500 });
+    return json({ ok: false, error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }

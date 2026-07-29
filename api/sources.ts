@@ -1,8 +1,5 @@
 import { json } from "./_lib/respond.js";
 
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-
 export default async function handler(_req: Request): Promise<Response> {
   return json({
     sources: [

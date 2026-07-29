@@ -3,16 +3,9 @@ import { getStore } from "./_lib/store.js";
 import { hasDatabase } from "./_lib/sample-fallback.js";
 import { SAMPLE_EVENTS } from "../src/sample/index.js";
 import {
-  ALL_REGIONS,
-  ALL_SOURCE_IDS,
-  isCalamityType,
-  type CalamityType,
-  type Region,
-  type SourceId,
+  ALL_REGIONS, ALL_SOURCE_IDS, isCalamityType,
+  type CalamityType, type Region, type SourceId,
 } from "../src/types.js";
-
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
 
 interface Filter { type?: CalamityType; region?: Region; source?: SourceId; }
 
@@ -39,17 +32,11 @@ export default async function handler(req: Request): Promise<Response> {
   const regionRaw = url.searchParams.get("region");
   const sourceRaw = url.searchParams.get("source");
   if (typeRaw && isCalamityType(typeRaw)) filter.type = typeRaw as CalamityType;
-  if (regionRaw && (ALL_REGIONS as ReadonlyArray<string>).includes(regionRaw)) {
-    filter.region = regionRaw as Region;
-  }
-  if (sourceRaw && (ALL_SOURCE_IDS as ReadonlyArray<string>).includes(sourceRaw)) {
-    filter.source = sourceRaw as SourceId;
-  }
+  if (regionRaw && (ALL_REGIONS as ReadonlyArray<string>).includes(regionRaw)) filter.region = regionRaw as Region;
+  if (sourceRaw && (ALL_SOURCE_IDS as ReadonlyArray<string>).includes(sourceRaw)) filter.source = sourceRaw as SourceId;
   if (!hasDatabase()) {
-    const filtered = applyFilter(SAMPLE_EVENTS, filter).slice(0, limit);
-    return json({ events: filtered, filter });
+    return json({ events: applyFilter(SAMPLE_EVENTS, filter).slice(0, limit), filter });
   }
   const store = getStore();
-  const events = await store.recentEvents(limit, filter);
-  return json({ events, filter });
+  return json({ events: await store.recentEvents(limit, filter), filter });
 }
